@@ -22,7 +22,7 @@ LLMeter                                                               UPDATED 8/
 
 ## 必要環境
 
-- Node.js 20以上
+- Node.js 22以上（推奨: 最新の Active LTS）
 - Claude Code CLI
 - Codex CLI
 - GitHub CLI

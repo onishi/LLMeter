@@ -8,7 +8,7 @@
     "llmeter": "./bin/llmeter.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "cli": "node bin/llmeter.mjs",
