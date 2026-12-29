@@ -212,3 +212,10 @@ h2 {
     font-size: 11px;
   }
 }
+
+.reconnect {
+  margin-top: 8px;
+  background: #eef0f6;
+  color: #414d65;
+  padding: 6px 10px;
+}
