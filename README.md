@@ -1,5 +1,7 @@
 # LLMeter
 
+[Mac・Web 版の起動と OAuth 接続手順](web/README.md)（CLI とは独立）
+
 Claude、Codex、GitHub Copilotの利用枠をターミナルで確認するCLIです。認証済みの公式CLIと公式APIから取得した実データだけを表示し、デモ値や推測値は使いません。
 
 ```text
