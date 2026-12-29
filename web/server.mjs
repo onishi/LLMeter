@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
-import { settings, snapshot, connect } from './accounts.mjs';
+import { settings, snapshot, connect, loginStatus } from './accounts.mjs';
 
 const files = new Map(
   ['index.html', 'style.css', 'app.js'].map((name, i) => [
@@ -41,7 +41,7 @@ async function update() {
       data.sync = 'error';
       const body = JSON.stringify({
         updatedAt: data.updatedAt,
-        services: data.services,
+        services: data.services.map(({ auth, ...service }) => service),
       });
       const result = await fetch(sync.url, {
         method: 'PUT',
@@ -93,7 +93,7 @@ createServer(async (req, res) => {
     !remote &&
     req.url === '/api/connect' &&
     req.method === 'POST' &&
-    req.headers['x-llmeter'] === 'connect' &&
+    ['connect', 'reconnect'].includes(req.headers['x-llmeter']) &&
     req.headers.origin === 'http://' + host
   ) {
     try {
@@ -101,11 +101,16 @@ createServer(async (req, res) => {
         req.headers.provider,
         req.headers.profile,
         () => refresh(true),
+        req.headers['x-llmeter'] === 'reconnect',
       );
       return send(200, JSON.stringify(result), 'application/json');
     } catch {
       return send(400);
     }
+  }
+  if (!remote && req.url === '/api/connect/status' && req.method === 'GET' &&
+      req.headers['x-llmeter'] === 'status') {
+    return send(200, JSON.stringify({ status: loginStatus(req.headers.profile) }), 'application/json');
   }
   if (req.url !== '/api/usage') return send(404);
   if (remote && req.method === 'PUT') {

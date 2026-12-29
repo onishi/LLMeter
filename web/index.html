@@ -30,7 +30,7 @@
     <dialog>
       <form>
         <button id="close" type="button" aria-label="閉じる">×</button>
-        <h2>アカウントを接続</h2>
+        <h2 id="dialog-title">アカウントを接続</h2>
         <label
           >サービス<select name="provider">
             <option value="codex">Codex</option>
@@ -45,7 +45,7 @@
             required
             maxlength="32"
         /></label>
-        <p>半角英数字、ハイフン、下線で指定。同じ名前で再接続できます。</p>
+        <p id="dialog-help">半角英数字、ハイフン、下線で指定。同じ名前で再接続できます。</p>
         <button id="start">接続手順を表示</button>
         <div id="steps" role="status"></div>
       </form>

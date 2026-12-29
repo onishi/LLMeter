@@ -17,7 +17,9 @@ function append(parent, tag, value) {
   return element;
 }
 let data,
-  busy = false;
+  busy = false,
+  reconnect = false,
+  dialogRun = 0;
 function render() {
   const cards = $('#cards');
   cards.replaceChildren();
@@ -29,7 +31,7 @@ function render() {
       (data.sync === 'error' ? ' ・同期失敗' : data.sync ? ' ・同期済み' : '')
     : '';
   for (const service of data.services ?? []) {
-    const { id, name, metrics, observedAt } = service;
+    const { id, name, metrics, observedAt, auth } = service;
     if ($('select').value && $('select').value !== names[id]) continue;
     const card = append(cards, 'article');
     card.className = id;
@@ -45,8 +47,18 @@ function render() {
         'p',
         id === 'claude'
           ? 'Claude Code の利用枠通知を待っています。'
-          : '利用枠を取得できません。ログインを確認してください。',
+          : data.remote
+            ? '利用枠を取得できません。収集元の Mac で確認してください。'
+            : auth === 'required'
+              ? '未認証です。再接続してください。'
+              : '利用枠を取得できません。一時的な取得失敗の可能性があります。更新しても続く場合は再接続をお試しください。',
       );
+    if (id === 'codex' && !data.remote) {
+      const button = append(card, 'button', '再接続');
+      button.className = 'reconnect';
+      button.setAttribute('aria-label', name + ' を再接続');
+      button.onclick = () => openDialog(name);
+    }
     for (const m of active) {
       const row = append(card, 'div');
       row.className = 'row';
@@ -93,36 +105,82 @@ async function load(force = false) {
 }
 $('#refresh').onclick = () => load(true);
 $('select').onchange = () => data && render();
-$('#add').onclick = () => {
+function openDialog(profile) {
+  reconnect = profile !== undefined;
+  dialogRun++;
+  form.reset();
+  form.elements.provider.value = 'codex';
+  form.elements.profile.value = profile ?? '';
+  form.elements.provider.disabled = form.elements.profile.readOnly = reconnect;
+  $('#dialog-title').textContent = reconnect ? 'Codex に再接続' : 'アカウントを接続';
+  $('#dialog-help').textContent = reconnect
+    ? '同じ専用プロフィールを使います。通常の Codex 設定は変更しません。認証画面で今回接続する ChatGPT アカウントを確認してください。'
+    : '半角英数字、ハイフン、下線で指定。同じ名前で再接続できます。';
+  $('#start').textContent = '接続手順を表示';
+  $('#start').disabled = false;
   steps.replaceChildren();
   dialog.showModal();
-};
+}
+$('#add').onclick = () => openDialog();
+dialog.addEventListener('close', () => { dialogRun++; });
 $('#close').onclick = () => {
   dialog.close();
   load(true);
 };
-form.oninput = () => steps.replaceChildren();
+form.oninput = () => { dialogRun++; steps.replaceChildren(); $('#start').disabled = false; };
+async function watchLogin(profile, run) {
+  while (dialog.open && run === dialogRun) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (!dialog.open || run !== dialogRun) return;
+    try {
+      const response = await fetch('/api/connect/status', { headers: { 'X-LLMeter': 'status', profile } });
+      if (!response.ok) throw Error();
+      const { status } = await response.json();
+      if (!dialog.open || run !== dialogRun) return;
+      if (status === 'pending') continue;
+      steps.textContent = status === 'success'
+        ? 'ログインが完了しました。利用枠を再取得します。画面を閉じて確認してください。'
+        : status === 'timeout'
+          ? '3分以内に認証が完了しませんでした。接続手順をもう一度開いてください。'
+          : 'ログインが完了しませんでした。認証画面と Codex の状態を確認し、再試行してください。';
+      $('#start').disabled = status === 'success';
+      load();
+      return;
+    } catch {
+      if (!dialog.open || run !== dialogRun) return;
+      steps.textContent = '接続状態を確認できません。画面を閉じて更新し、必要に応じて再試行してください。';
+      $('#start').disabled = false;
+      return;
+    }
+  }
+}
 form.onsubmit = async (event) => {
   event.preventDefault();
+  const run = ++dialogRun;
+  const provider = form.elements.provider.value, profile = form.elements.profile.value;
+  let watching = false;
   $('#start').disabled = true;
   steps.textContent = '準備中…';
   try {
     const response = await fetch('/api/connect', {
       method: 'POST',
       headers: {
-        'X-LLMeter': 'connect',
-        ...Object.fromEntries(new FormData(form)),
+        'X-LLMeter': reconnect ? 'reconnect' : 'connect',
+        provider, profile,
       },
     });
     if (!response.ok) throw Error();
     const { url, command } = await response.json();
+    if (!dialog.open || run !== dialogRun) return;
     steps.replaceChildren();
     if (url) {
       const link = append(steps, 'a', 'ChatGPT でログイン ↗');
       link.href = url;
       link.target = '_blank';
       link.rel = 'noreferrer';
-      append(steps, 'p', '3分以内にログインし、この画面を閉じてください。');
+      append(steps, 'p', '接続する ChatGPT アカウントを確認し、3分以内にログインしてください。完了をこの画面で確認できます。');
+      watching = true;
+      watchLogin(profile, run);
     } else {
       append(
         steps,
@@ -134,10 +192,10 @@ form.onsubmit = async (event) => {
       box.onclick = () => box.select();
     }
   } catch {
-    steps.textContent =
-      '接続できません。Codex のインストールと進行中のログインを確認してください。';
+    if (dialog.open && run === dialogRun)
+      steps.textContent = '接続できません。Codex のインストールと進行中のログインを確認してください。ログイン中の場合は最大3分待って再試行してください。';
   } finally {
-    $('#start').disabled = false;
+    if (!watching && run === dialogRun) $('#start').disabled = false;
   }
 };
 load();

@@ -29,7 +29,7 @@ function profiles(id) {
     .map((d) => d.name);
 }
 
-export function codex(home, onLogin, launch = spawn) {
+export function codex(home, onLogin, launch = spawn, timeoutMs = onLogin ? 180000 : 20000) {
   return new Promise((resolve, reject) => {
     const child = launch('codex', ['app-server', '--listen', 'stdio://'], {
       cwd: home,
@@ -38,17 +38,18 @@ export function codex(home, onLogin, launch = spawn) {
     });
     const lines = createInterface({ input: child.stdout });
     let done = false,
-      loginId;
-    const finish = (value) => {
+      loginId,
+      auth = 'unknown';
+    const finish = (value, reason = 'failed') => {
       if (done) return;
       done = true;
       clearTimeout(timeout);
       lines.close();
       child.kill();
       if (value) resolve(value);
-      else reject(Error('Codex unavailable'));
+      else reject(Object.assign(Error('Codex unavailable'), { reason }));
     };
-    const timeout = setTimeout(() => finish(), onLogin ? 180000 : 20000);
+    const timeout = setTimeout(() => finish(null, 'timeout'), timeoutMs);
     child.on('error', () => finish());
     child.on('exit', () => finish());
     child.stdin.on('error', () => finish());
@@ -61,7 +62,7 @@ export function codex(home, onLogin, launch = spawn) {
       } catch {
         return;
       }
-      if (m?.error) return finish();
+      if (m?.error && m.id !== 4 && m.id !== 3) return finish();
       if (m?.id === 1 && m.result) {
         send({ method: 'initialized', params: {} });
         send(
@@ -71,8 +72,13 @@ export function codex(home, onLogin, launch = spawn) {
                 method: 'account/login/start',
                 params: { type: 'chatgpt' },
               }
-            : { id: 3, method: 'account/rateLimits/read', params: {} },
+            : { id: 4, method: 'account/read', params: { refreshToken: false } },
         );
+      } else if (m?.id === 4 && !onLogin) {
+        if (m.result?.account === null && m.result.requiresOpenaiAuth === true)
+          return finish({ auth: 'required' });
+        if (m.result?.account?.type === 'chatgpt') auth = 'connected';
+        send({ id: 3, method: 'account/rateLimits/read', params: {} });
       } else if (m?.id === 2 && onLogin && m.result?.loginId) {
         if (
           !/^https:\/\/(auth\.openai\.com|chatgpt\.com)\//.test(
@@ -89,7 +95,7 @@ export function codex(home, onLogin, launch = spawn) {
       ) {
         finish(m.params.success);
       } else if (m?.id === 3) {
-        finish(m.result?.rateLimitsByLimitId?.codex ?? m.result?.rateLimits);
+        finish({ auth, quota: m.result?.rateLimitsByLimitId?.codex ?? m.result?.rateLimits });
       }
     });
     send({
@@ -101,7 +107,11 @@ export function codex(home, onLogin, launch = spawn) {
 }
 
 let signingIn = false;
-export async function connect(id, name, refresh) {
+const loginStates = new Map();
+export function loginStatus(name) {
+  return loginStates.get(name) ?? 'idle';
+}
+export async function connect(id, name, refresh, existingOnly = false, login = codex) {
   if (
     !['claude', 'codex'].includes(id) ||
     typeof name !== 'string' ||
@@ -109,6 +119,9 @@ export async function connect(id, name, refresh) {
   )
     throw Error('Invalid profile');
   const existing = profiles(id);
+  if (existingOnly && (id !== 'codex' || !existing.includes(name)))
+    throw Error('Existing Codex profile required');
+  if (id === 'codex' && signingIn) throw Error('Login pending');
   if (!existing.includes(name) && existing.length >= 12)
     throw Error('Too many profiles');
   const home = folder(id, name);
@@ -133,11 +146,15 @@ export async function connect(id, name, refresh) {
         quote(config),
     };
   }
-  if (signingIn) throw Error('Login pending');
   signingIn = true;
+  loginStates.set(name, 'pending');
   return new Promise((resolve, reject) => {
-    codex(home, (url) => resolve({ url }))
-      .catch(reject)
+    login(home, (url) => resolve({ url }))
+      .then(() => loginStates.set(name, 'success'))
+      .catch((error) => {
+        loginStates.set(name, error.reason === 'timeout' ? 'timeout' : 'failed');
+        reject(Error('Codex login failed'));
+      })
       .finally(() => {
         signingIn = false;
         refresh();
@@ -180,8 +197,8 @@ async function read(id, name) {
         metrics,
       };
     }
-    const quota = await codex(home);
-    const metrics = [quota.primary, quota.secondary]
+    const { auth, quota } = await codex(home);
+    const metrics = [quota?.primary, quota?.secondary]
       .map((w) => {
         const n = Number(w?.windowDurationMins);
         const label =
@@ -189,9 +206,9 @@ async function read(id, name) {
         return metric(label, w?.usedPercent, w?.resetsAt);
       })
       .filter(Boolean);
-    return { id, name, metrics };
+    return { id, name, metrics, auth };
   } catch {
-    return { id, name, metrics: [] };
+    return { id, name, metrics: [], ...(id === 'codex' ? { auth: 'unknown' } : {}) };
   }
 }
 
