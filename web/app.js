@@ -45,19 +45,23 @@ function render() {
       append(
         card,
         'p',
-        id === 'claude'
-          ? 'Claude Code の利用枠通知を待っています。'
-          : data.remote
-            ? '利用枠を取得できません。収集元の Mac で確認してください。'
-            : auth === 'required'
-              ? '未認証です。再接続してください。'
+        data.remote
+          ? '利用枠を取得できません。収集元の Mac で確認してください。'
+          : auth === 'required'
+            ? '未認証です。再接続してください。'
+            : id === 'claude'
+              ? auth === 'connected'
+                ? '認証済み。Claude Code の新しい利用枠通知を待っています。'
+                : '認証状態を確認できません。利用枠の未取得だけでは再認証が必要とは限りません。'
               : '利用枠を取得できません。一時的な取得失敗の可能性があります。更新しても続く場合は再接続をお試しください。',
       );
-    if (id === 'codex' && !data.remote) {
+    if (active.length && id === 'claude' && !data.remote && auth === 'unknown')
+      append(card, 'p', '認証状態は未確認です（最後の観測値を表示）。');
+    if (!data.remote) {
       const button = append(card, 'button', '再接続');
       button.className = 'reconnect';
-      button.setAttribute('aria-label', name + ' を再接続');
-      button.onclick = () => openDialog(name);
+      button.setAttribute('aria-label', names[id] + ' ' + name + ' を再接続');
+      button.onclick = () => openDialog(name, id);
     }
     for (const m of active) {
       const row = append(card, 'div');
@@ -105,16 +109,18 @@ async function load(force = false) {
 }
 $('#refresh').onclick = () => load(true);
 $('select').onchange = () => data && render();
-function openDialog(profile) {
+function openDialog(profile, provider = 'codex') {
   reconnect = profile !== undefined;
   dialogRun++;
   form.reset();
-  form.elements.provider.value = 'codex';
+  form.elements.provider.value = provider;
   form.elements.profile.value = profile ?? '';
   form.elements.provider.disabled = form.elements.profile.readOnly = reconnect;
-  $('#dialog-title').textContent = reconnect ? 'Codex に再接続' : 'アカウントを接続';
+  $('#dialog-title').textContent = reconnect ? names[provider] + ' に再接続' : 'アカウントを接続';
   $('#dialog-help').textContent = reconnect
-    ? '同じ専用プロフィールを使います。通常の Codex 設定は変更しません。認証画面で今回接続する ChatGPT アカウントを確認してください。'
+    ? provider === 'claude'
+      ? '同じ専用プロフィールを使います。通常の Claude Code 設定は変更しません。認証画面でログイン先の Claude アカウントを確認してください。'
+      : '同じ専用プロフィールを使います。通常の Codex 設定は変更しません。認証画面で今回接続する ChatGPT アカウントを確認してください。'
     : '半角英数字、ハイフン、下線で指定。同じ名前で再接続できます。';
   $('#start').textContent = '接続手順を表示';
   $('#start').disabled = false;
@@ -154,6 +160,35 @@ async function watchLogin(profile, run) {
     }
   }
 }
+function showClaudeSteps(command, profile, run) {
+  append(steps, 'p', 'この Mac のターミナルで以下を実行し、Claude Code のログイン案内に従ってください。起動後は /login で再認証できます。認証画面で接続先の Claude アカウントを確認してください。');
+  const box = append(steps, 'textarea', command);
+  box.readOnly = true;
+  box.onclick = () => box.select();
+  append(steps, 'p', '公式認証が完了したら下のボタンで状態を確認します。失敗・期限切れの場合は Claude の画面に従い /login をやり直してください。');
+  const check = append(steps, 'button', 'ログイン状態を確認');
+  check.type = 'button';
+  const result = append(steps, 'p', '');
+  result.setAttribute('role', 'status');
+  check.onclick = async () => {
+    check.disabled = true;
+    result.textContent = '確認中…';
+    try {
+      const response = await fetch('/api/connect/status', { headers: { 'X-LLMeter': 'status', provider: 'claude', profile } });
+      if (!response.ok) throw Error();
+      const { status } = await response.json();
+      if (!dialog.open || run !== dialogRun) return;
+      result.textContent = status === 'connected'
+        ? 'ログインを確認しました。以後も上のコマンドで起動し、Claude Code が応答すると新しい利用枠が反映されます。'
+        : status === 'required'
+          ? '未認証です。ターミナルで /login を再実行してから確認してください。'
+          : '認証状態を確認できません。Claude Code の /status と通信状態を確認し、必要なら /login を再実行してください。';
+      load();
+    } catch {
+      result.textContent = '確認できません。Claude Code の状態を確認して再試行してください。';
+    } finally { check.disabled = false; }
+  };
+}
 form.onsubmit = async (event) => {
   event.preventDefault();
   const run = ++dialogRun;
@@ -182,18 +217,13 @@ form.onsubmit = async (event) => {
       watching = true;
       watchLogin(profile, run);
     } else {
-      append(
-        steps,
-        'p',
-        'この Mac のターミナルで以下を実行し、Claude Code で /login してください。以後もこのコマンドで起動すると応答後に残量が反映されます。',
-      );
-      const box = append(steps, 'textarea', command);
-      box.readOnly = true;
-      box.onclick = () => box.select();
+      showClaudeSteps(command, profile, run);
     }
   } catch {
     if (dialog.open && run === dialogRun)
-      steps.textContent = '接続できません。Codex のインストールと進行中のログインを確認してください。ログイン中の場合は最大3分待って再試行してください。';
+      steps.textContent = provider === 'claude'
+        ? '接続手順を表示できません。Claude Code のインストールとプロフィールを確認してください。'
+        : '接続できません。Codex のインストールと進行中のログインを確認してください。ログイン中の場合は最大3分待って再試行してください。';
   } finally {
     if (!watching && run === dialogRun) $('#start').disabled = false;
   }
