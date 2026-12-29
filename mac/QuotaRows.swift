@@ -56,3 +56,41 @@ struct QuotaRow: Identifiable {
     }
 }
 
+
+// Period-average pace at the quota observation, not an instantaneous rate.
+// The reset minus the advertised window duration is the estimated start;
+// a stale observation must never be divided by the time elapsed *now*.
+struct QuotaPace {
+    let consumed: Double
+    let elapsed: Double
+    var ratio: Double { consumed / elapsed }
+
+    static func duration(for label: String) -> TimeInterval? {
+        switch label {
+        case "5時間": return 5 * 60 * 60
+        case "7日間": return 7 * 24 * 60 * 60
+        default:
+            guard label.hasSuffix("分"), let minutes = Int(label.dropLast()),
+                  minutes > 0 else { return nil }
+            let duration = Double(minutes) * 60
+            return duration.isFinite ? duration : nil
+        }
+    }
+
+    init?(_ metric: Report.Account.Window, observedAt: Date?, now: Date = Date()) {
+        guard let duration = Self.duration(for: metric.label),
+              let reset = metric.resetsAt, reset.isFinite,
+              let observation = observedAt?.timeIntervalSince1970, observation.isFinite,
+              observation <= now.timeIntervalSince1970, reset > now.timeIntervalSince1970,
+              (0...100).contains(metric.remainingPercent) else { return nil }
+        let seconds = observation - (reset - duration)
+        // Extremely early values are dominated by 1% quota rounding.
+        guard seconds >= 60, seconds < duration else { return nil }
+        consumed = Double(100 - metric.remainingPercent) / 100
+        elapsed = seconds / duration
+    }
+
+    var label: String {
+        ratio >= 100 ? "99+×" : String(format: "%.1f×", ratio)
+    }
+}
