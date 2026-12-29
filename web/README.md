@@ -9,6 +9,8 @@ Node.js 22 以上と利用するサービスの公式クライアントを PATH 
 - Web だけなら `node web/server.mjs` を実行し http://127.0.0.1:49321/ を開く。
 - macOS 13 以上では Xcode Command Line Tools を用意し、`bash mac/build.sh` の後に `open .llmeter/LLMeter.app` を実行。メニューバーのメーターから Web 画面を開く。
 
+Mac 版では、アカウントごとに5時間・7日間の利用枠を同じ列に並べます。未取得・期限切れの枠は「— 未取得」、追加の期間は行内に表示します。Mac 版の枠の分類は `bash mac/test.sh` で検証できます。
+
 Mac 版はビルド時の PATH を記録し、同梱した Web サーバーを起動します。Node や codex の場所が変わったら再ビルドしてください。個人用のアドホック署名です。Mac 版を終了するとサーバーも停止します。同時起動はできません。
 
 ## アカウント追加
