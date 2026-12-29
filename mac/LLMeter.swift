@@ -156,7 +156,7 @@ struct Panel: View {
     }
 
     var body: some View {
-        let rows = monitor.accounts.map { QuotaRow($0) }
+        let rows = orderedAccounts(monitor.accounts).map { QuotaRow($0) }
         let estimatedHeight = rows.count * 58 + rows.reduce(0) { $0 + $1.extra.count * 47 }
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
