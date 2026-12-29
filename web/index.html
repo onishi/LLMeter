@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ja">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>LLMeter | 利用枠</title>
+  <link rel="stylesheet" href="/style.css" />
+  <header>
+    <div>
+      <b><i></i> LLMeter</b><span id="mode"></span>
+    </div>
+  </header>
+  <main>
+    <section>
+      <div>
+        <small>OVERVIEW</small>
+        <h1>利用枠の残量</h1>
+      </div>
+      <button id="add" hidden>＋ アカウント追加</button>
+    </section>
+    <nav>
+      <select aria-label="サービス">
+        <option value="">すべて</option>
+        <option>Claude</option>
+        <option>Codex</option>
+      </select>
+      <span id="stamp" role="status">読み込み中…</span
+      ><button id="refresh" aria-label="更新">↻</button>
+    </nav>
+    <div id="cards"></div>
+    <dialog>
+      <form>
+        <button id="close" type="button" aria-label="閉じる">×</button>
+        <h2>アカウントを接続</h2>
+        <label
+          >サービス<select name="provider">
+            <option value="codex">Codex</option>
+            <option value="claude">Claude</option>
+          </select></label
+        >
+        <label
+          >表示名<input
+            name="profile"
+            pattern="[a-zA-Z0-9_\-]{1,32}"
+            placeholder="Personal"
+            required
+            maxlength="32"
+        /></label>
+        <p>半角英数字、ハイフン、下線で指定。同じ名前で再接続できます。</p>
+        <button id="start">接続手順を表示</button>
+        <div id="steps" role="status"></div>
+      </form>
+    </dialog>
+  </main>
+  <script type="module" src="/app.js"></script>
+</html>
