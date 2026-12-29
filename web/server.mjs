@@ -87,6 +87,12 @@ createServer(async (req, res) => {
     res.end(body);
   };
   if (req.headers.host !== host) return send(403);
+  if (req.method === 'GET' && req.url === '/api/health')
+    return send(
+      200,
+      JSON.stringify({ service: 'llmeter-dashboard', mode: remote ? 'receiver' : 'local' }),
+      'application/json',
+    );
   if (req.method === 'GET' && files.has(req.url))
     return send(200, ...files.get(req.url));
   if (

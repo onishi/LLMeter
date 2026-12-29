@@ -6,41 +6,76 @@ final class Monitor: NSObject, ObservableObject, NSApplicationDelegate {
     @Published var accounts: [Report.Account] = []
     @Published var status = "起動中…"
     @Published var busy = false
+    @Published var dashboardAvailable = false
     let home = URL(string: "http://127.0.0.1:49321/")!
-    let server = Process()
+    private var ownedServer: Process?
+    private var polling: Task<Void, Never>?
+    private var ready = false
+    private let session = URLSession(configuration: .ephemeral, delegate: LocalSessionDelegate(), delegateQueue: nil)
+    private var installedAgent: Bool {
+        FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Library/LaunchAgents/dev.llmeter.dashboard.server.plist")
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let resources = Bundle.main.resourceURL!
-        server.executableURL = resources.appendingPathComponent("run")
-        server.currentDirectoryURL = resources
-        server.environment = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
-        do { try server.run() }
-        catch { status = "Web サーバーを起動できません"; return }
-        Task {
-            try? await Task.sleep(nanoseconds: 800_000_000)
-            while server.isRunning {
+        polling = Task {
+            let health = await ServerHealth.probe(home: home, session: session)
+            // A manually started server or launchd agent has its own lifetime.
+            // When an agent is installed, let launchd handle restarts instead of
+            // starting a competing copy during the restart interval.
+            if health.shouldStartStandalone(agentInstalled: installedAgent) {
+                let resources = Bundle.main.resourceURL!
+                let server = Process()
+                server.executableURL = resources.appendingPathComponent("run")
+                server.currentDirectoryURL = resources
+                server.environment = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+                do {
+                    try server.run()
+                    ownedServer = server
+                    for _ in 0..<10 {
+                        if Task.isCancelled || !server.isRunning { break }
+                        try? await Task.sleep(nanoseconds: 300_000_000)
+                        if await ServerHealth.probe(home: home, session: session) == .dashboard { break }
+                    }
+                } catch { status = "Web サーバーを起動できません" }
+            }
+            ready = true
+            while !Task.isCancelled {
                 await reload()
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
             }
-            status = "起動失敗。ポート 49321 を確認してください"
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        if server.isRunning { server.terminate() }
+        polling?.cancel()
+        if let ownedServer, ownedServer.isRunning { ownedServer.terminate() }
     }
 
     func reload(force: Bool = false) async {
-        guard !busy else { return }
+        guard ready, !busy else { return }
         busy = true
         defer { busy = false }
+        let health = await ServerHealth.probe(home: home, session: session)
+        dashboardAvailable = health == .dashboard
+        guard health == .dashboard else {
+            if health == .incompatible {
+                status = "ポート 49321: 対応する LLMeter サーバーではありません"
+            } else {
+                status = installedAgent ? "常駐サーバーの起動待ち" : "サーバーに接続できません"
+            }
+            return
+        }
         do {
             var request = URLRequest(url: home.appendingPathComponent("api/usage"))
             if force {
                 request.httpMethod = "POST"
                 request.setValue("refresh", forHTTPHeaderField: "X-LLMeter")
             }
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await session.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                status = "サーバーに接続できません"
+                return
+            }
             let report = try JSONDecoder().decode(Report.self, from: data)
             accounts = report.services ?? []
             let parser = ISO8601DateFormatter()
@@ -187,6 +222,7 @@ struct Panel: View {
             }
             HStack {
                 Button("Web で表示・アカウント追加") { NSWorkspace.shared.open(monitor.home) }
+                    .disabled(!monitor.dashboardAvailable)
                 Spacer()
                 Button("終了") { NSApp.terminate(nil) }
             }.font(.system(size: 12))
