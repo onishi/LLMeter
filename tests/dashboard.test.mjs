@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { EventEmitter } from 'node:events';
@@ -180,6 +180,8 @@ test('Claude auth status only trusts the isolated official subscription status',
       assert.equal(exe, 'claude');
       assert.deepEqual(args, ['auth', 'status', '--json']);
       assert.equal(opts.env.CLAUDE_CONFIG_DIR, home);
+      assert.equal(opts.env.USER, userInfo().username);
+      assert.deepEqual(Object.keys(opts.env).sort(), ['CLAUDE_CONFIG_DIR','HOME','PATH','USER']);
       assert.equal(opts.cwd, home);
       assert.equal(opts.env.ANTHROPIC_API_KEY, undefined);
       assert.equal(opts.env.ANTHROPIC_AUTH_TOKEN, undefined);
@@ -235,4 +237,32 @@ test('Claude reconnect rejects missing profile and preserves isolated configurat
     env: { ...process.env, HOME: home }, encoding:'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
+});
+
+test('Claude auth works with launchd-style sparse or incorrect parent environment', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'llmeter-claude-user-'));
+  t.after(() => rmSync(home, { recursive: true }));
+  const code = `
+    import assert from 'node:assert/strict';
+    import { mkdirSync, writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    import { claudeAuth } from './web/accounts.mjs';
+    const home = process.env.HOME;
+    const bin = join(home,'bin');
+    const profile = join(home,'synthetic-profile');
+    mkdirSync(bin,{recursive:true}); mkdirSync(profile,{recursive:true});
+    process.env.PATH = bin;
+    // Fake the observed CLI's behavior: identity lookup fails if USER is absent/wrong.
+    // No real CLI or credential files are involved.
+    writeFileSync(join(bin,'claude'), '#!' + process.execPath + '\\n' +
+      'const os=require("node:os");const ok=process.env.USER===os.userInfo().username&&!process.env.ANTHROPIC_API_KEY&&!process.env.CLAUDE_CODE_OAUTH_TOKEN;console.log(JSON.stringify({loggedIn:ok,authMethod:ok?"claude.ai":"none",configDirectory:process.env.CLAUDE_CONFIG_DIR}));process.exit(ok?0:1);', {mode:0o700});
+    assert.equal(await claudeAuth(profile), 'connected');
+  `;
+  for (const env of [
+    { HOME: home },
+    { HOME: home, USER: 'synthetic-not-the-os-user', ANTHROPIC_API_KEY: 'synthetic-secret', CLAUDE_CODE_OAUTH_TOKEN: 'synthetic-secret' },
+  ]) {
+    const result = spawnSync(process.execPath, ['--input-type=module','-e',code], {env, encoding:'utf8'});
+    assert.equal(result.status, 0, result.stderr);
+  }
 });

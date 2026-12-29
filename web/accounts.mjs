@@ -2,7 +2,7 @@ import { spawn, execFile } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const root = join(homedir(), '.config', 'llmeter', 'dashboard');
@@ -35,7 +35,9 @@ export function claudeAuth(home, run = execFile) {
     try {
       run('claude', ['auth', 'status', '--json'], {
         cwd: home,
-        env: { PATH: process.env.PATH, HOME: homedir(), CLAUDE_CONFIG_DIR: home },
+        // Claude's macOS credential lookup needs the OS user even under launchd.
+        // Resolve it independently rather than inheriting arbitrary shell variables.
+        env: { PATH: process.env.PATH, HOME: homedir(), USER: userInfo().username, CLAUDE_CONFIG_DIR: home },
         timeout: 8000,
         maxBuffer: 32768,
       }, (error, stdout) => {
