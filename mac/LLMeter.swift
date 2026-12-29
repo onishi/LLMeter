@@ -4,6 +4,7 @@ import AppKit
 @MainActor
 final class Monitor: NSObject, ObservableObject, NSApplicationDelegate {
     @Published var accounts: [Report.Account] = []
+    @Published var snapshotAt: Date?
     @Published var status = "起動中…"
     @Published var busy = false
     @Published var dashboardAvailable = false
@@ -78,6 +79,7 @@ final class Monitor: NSObject, ObservableObject, NSApplicationDelegate {
             }
             let report = try JSONDecoder().decode(Report.self, from: data)
             accounts = report.services ?? []
+            snapshotAt = observedDate(report.updatedAt)
             let parser = ISO8601DateFormatter()
             parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             let stamp = parser.date(from: report.updatedAt ?? "")?.formatted(date: .omitted, time: .shortened)
@@ -142,13 +144,76 @@ private struct QuotaCell: View {
     }
 }
 
+private enum QuotaDisplayMode: String {
+    case remaining, pace
+}
+
+private struct PaceCell: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let metric: Report.Account.Window?
+    let observation: Date?
+    let title: String
+    let tint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let metric, let pace = QuotaPace(metric, observedAt: observation) {
+                let fast = pace.ratio > 1.05
+                let slow = pace.ratio < 0.95
+                let fastColor = colorScheme == .dark ? Color.red : Color(red: 0.75, green: 0.10, blue: 0.15)
+                let slowColor = colorScheme == .dark ? Color.teal : Color(red: 0.0, green: 0.37, blue: 0.40)
+                let color = fast ? fastColor : slow ? slowColor : Color.primary
+                Text(pace.label)
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .monospacedDigit().foregroundStyle(color)
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.secondary.opacity(0.17))
+                        Capsule().fill(fast ? Color.red : tint)
+                            .frame(width: geometry.size.width * CGFloat(pace.consumed))
+                        Rectangle().fill(Color.primary)
+                            .frame(width: 2, height: 8)
+                            .offset(x: min(geometry.size.width - 2, max(0, geometry.size.width * CGFloat(pace.elapsed) - 1)))
+                    }
+                }.frame(height: 4)
+                Text("\(Int((pace.consumed * 100).rounded()))% / \(Int((pace.elapsed * 100).rounded()))%")
+                    .font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else {
+                Text("—").font(.system(size: 16, weight: .medium)).foregroundStyle(.secondary)
+                Text(metric == nil ? "未取得" : "推定不可").font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help("観測時の消費率 ÷ 時間経過率。1.0×が均等消費。棒は消費、線は経過時間。開始直後・不明な期間は推定しません。")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(title + " 平均消費ペース")
+        .accessibilityValue(metric.flatMap { QuotaPace($0, observedAt: observation) }.map {
+            $0.label + "、消費 \(Int(($0.consumed * 100).rounded()))%、経過 \(Int(($0.elapsed * 100).rounded()))%"
+        } ?? "推定不可")
+    }
+}
+
 struct Panel: View {
     @ObservedObject var monitor: Monitor
+    @AppStorage("quotaDisplayMode") private var displayMode: QuotaDisplayMode = .remaining
     private let accountWidth: CGFloat = 124
     private let quotaWidth: CGFloat = 105
     private let gap: CGFloat = 12
 
+    @ViewBuilder
+    private func quotaCell(_ metric: Report.Account.Window?, label: String, observation: Date?, tint: Color) -> some View {
+        if displayMode == .pace {
+            PaceCell(metric: metric, observation: observation, title: label, tint: tint)
+        } else {
+            QuotaCell(metric: metric, label: label, tint: tint)
+        }
+    }
+
     private func row(_ row: QuotaRow) -> some View {
+        // Claude's cached status line has its own observation time. Codex is
+        // queried when the snapshot is collected; only it may use that fallback.
+        let observation = observedDate(row.account.observedAt) ?? (row.account.id == "codex" ? monitor.snapshotAt : nil)
         let tint: Color = row.account.id == "claude" ? .orange : .blue
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: gap) {
@@ -158,14 +223,14 @@ struct Panel: View {
                         .foregroundStyle(tint)
                     Text(row.account.name).font(.system(size: 13, weight: .semibold))
                         .lineLimit(1).help(row.account.name)
-                    if let date = observedDate(row.account.observedAt) {
+                    if let date = displayMode == .pace ? observation : observedDate(row.account.observedAt) {
                         Text("観測 " + compactTime(date))
                             .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                             .help(date.formatted(date: .abbreviated, time: .shortened))
                     }
                 }.frame(width: accountWidth, alignment: .leading)
-                QuotaCell(metric: row.fiveHour, label: "5時間", tint: tint).frame(width: quotaWidth)
-                QuotaCell(metric: row.sevenDay, label: "7日間", tint: tint).frame(width: quotaWidth)
+                quotaCell(row.fiveHour, label: "5時間", observation: observation, tint: tint).frame(width: quotaWidth)
+                quotaCell(row.sevenDay, label: "7日間", observation: observation, tint: tint).frame(width: quotaWidth)
             }.frame(minHeight: 42, alignment: .topLeading)
             // Codex can return windows other than the two standard durations.
             ForEach(row.extra.indices, id: \.self) { index in
@@ -174,11 +239,30 @@ struct Panel: View {
                     Text(metric.label).font(.system(size: 11)).foregroundStyle(.secondary)
                         .lineLimit(1).help(metric.label)
                         .frame(width: accountWidth, alignment: .trailing)
-                    QuotaCell(metric: metric, label: metric.label, tint: tint)
+                    quotaCell(metric, label: metric.label, observation: observation, tint: tint)
                         .frame(width: quotaWidth * 2 + gap)
                 }
             }
         }.padding(.vertical, 6)
+    }
+
+    private func modeButton(_ mode: QuotaDisplayMode, _ title: String) -> some View {
+        Button {
+            displayMode = mode
+        } label: {
+            Text(title).font(.system(size: 11, weight: displayMode == mode ? .semibold : .regular))
+                .foregroundStyle(displayMode == mode ? Color.primary : Color.secondary)
+                .frame(maxWidth: .infinity).padding(.vertical, 4)
+                .background {
+                    if displayMode == mode {
+                        RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: .controlBackgroundColor))
+                            .shadow(color: .black.opacity(0.10), radius: 1, y: 1)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(displayMode == mode ? .isSelected : [])
     }
 
     private func tableRows(_ rows: [QuotaRow]) -> some View {
@@ -207,6 +291,23 @@ struct Panel: View {
                 Text("Web 画面からアカウントを追加できます。")
                     .font(.callout).foregroundStyle(.secondary).padding(.vertical, 12)
             } else {
+                HStack(spacing: 8) {
+                    HStack(spacing: 2) {
+                        modeButton(.remaining, "残量")
+                        modeButton(.pace, "ペース")
+                    }
+                    .padding(2)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.13)))
+                    .frame(width: 146)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("表示モード")
+                    Spacer()
+                    if displayMode == .pace {
+                        Text("1.0× = 均等｜消費 / 経過")
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                            .help("期間の平均ペース。1.0×を超えるとリセットまでに枠を使い切るペースです。")
+                    }
+                }
                 HStack(spacing: gap) {
                     Text("アカウント").frame(width: accountWidth, alignment: .leading)
                     Text("5時間").frame(width: quotaWidth, alignment: .leading)

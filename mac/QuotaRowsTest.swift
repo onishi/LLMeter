@@ -43,6 +43,29 @@ struct QuotaRowsTest {
         ])
         precondition(orderedAccounts([account("codex", " WORK "), account("claude", "personal")]).map(\.key) == ["claude:personal", "codex: WORK "])
         precondition(orderedAccounts([]).isEmpty)
+        // 5h window, at the midpoint: 75% consumed is 1.5× uniform.
+        let start = Date(timeIntervalSince1970: 100_000)
+        let five = start.addingTimeInterval(5 * 3600).timeIntervalSince1970
+        let half = start.addingTimeInterval(2.5 * 3600)
+        let later = start.addingTimeInterval(3 * 3600)
+        let pace = QuotaPace(metric("5時間", 25, five), observedAt: half, now: later)!
+        precondition(pace.ratio == 1.5 && pace.label == "1.5×")
+        precondition(pace.consumed == 0.75 && pace.elapsed == 0.5)
+        // A stale quota observation is evaluated at its own time, never now.
+        precondition(QuotaPace(metric("5時間", 75, five), observedAt: half, now: later)?.ratio == 0.5)
+        precondition(QuotaPace(metric("5時間", 100, five), observedAt: half, now: later)?.ratio == 0)
+        precondition(QuotaPace(metric("5時間", 0, five), observedAt: half, now: later)?.ratio == 2)
+        precondition(QuotaPace(metric("5時間", 25, five), observedAt: nil, now: later) == nil)
+        precondition(QuotaPace(metric("5時間", 25), observedAt: half, now: later) == nil)
+        precondition(QuotaPace(metric("5時間", 25, five), observedAt: start, now: later) == nil)
+        precondition(QuotaPace(metric("5時間", 25, five), observedAt: half, now: Date(timeIntervalSince1970: five)) == nil)
+        precondition(QuotaPace(metric("5時間", 25, five), observedAt: later, now: half) == nil)
+        precondition(QuotaPace(metric("利用枠", 25, five), observedAt: half, now: later) == nil)
+        precondition(QuotaPace(metric("5時間", 101, five), observedAt: half, now: later) == nil)
+        let week = start.addingTimeInterval(7 * 24 * 3600).timeIntervalSince1970
+        let weekHalf = start.addingTimeInterval(3.5 * 24 * 3600)
+        precondition(QuotaPace(metric("7日間", 50, week), observedAt: weekHalf, now: weekHalf)?.ratio == 1)
+        precondition(QuotaPace.duration(for: "1440分") == 86400)
         print("QuotaRows: all checks passed")
     }
 }
