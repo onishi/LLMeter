@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { EventEmitter } from 'node:events';
-import { codex, metric } from '../web/accounts.mjs';
+import { codex, metric, claudeAuth } from '../web/accounts.mjs';
 
 test('dashboard rejects expired and unknown quota values', () => {
   assert.equal(metric('x', 20, 1), null);
@@ -136,7 +136,7 @@ test('existing profile reconnect preserves isolated profile and exposes terminal
     const profile = join(root, 'Personal');
     mkdirSync(profile, { recursive: true });
     writeFileSync(join(profile, 'marker'), 'synthetic marker');
-    await assert.rejects(connect('codex', 'Typo', () => {}, true), /Existing Codex profile/);
+    await assert.rejects(connect('codex', 'Typo', () => {}, true), /Existing profile/);
     for (const expected of ['success', 'failed', 'timeout']) {
       let settle;
       const login = (dir, onLogin) => {
@@ -159,6 +159,80 @@ test('existing profile reconnect preserves isolated profile and exposes terminal
   `;
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
     env: { ...process.env, HOME: home }, encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('Claude auth status only trusts the isolated official subscription status', async () => {
+  const home = '/isolated';
+  const cases = [
+    [null, { loggedIn: true, authMethod: 'claude.ai', configDirectory: home, email: 'private@example.test' }, 'connected'],
+    [{ code: 1 }, { loggedIn: false, authMethod: 'none' }, 'required'],
+    [{ code: 1 }, { message: 'network unavailable' }, 'unknown'],
+    [{ code: 'ENOENT' }, {}, 'unknown'],
+    [{ killed: true }, {}, 'unknown'],
+    [null, { loggedIn: true, authMethod: 'api_key' }, 'unknown'],
+    [null, { loggedIn: true, authMethod: 'claude.ai', configDirectory: '/normal' }, 'unknown'],
+    [null, 'corrupt private data', 'unknown'],
+  ];
+  for (const [error, status, expected] of cases) {
+    const auth = await claudeAuth(home, (exe, args, opts, cb) => {
+      assert.equal(exe, 'claude');
+      assert.deepEqual(args, ['auth', 'status', '--json']);
+      assert.equal(opts.env.CLAUDE_CONFIG_DIR, home);
+      assert.equal(opts.cwd, home);
+      assert.equal(opts.env.ANTHROPIC_API_KEY, undefined);
+      assert.equal(opts.env.ANTHROPIC_AUTH_TOKEN, undefined);
+      cb(error, typeof status === 'string' ? status : JSON.stringify(status));
+    });
+    assert.equal(auth, expected);
+  }
+});
+
+test('Claude reconnect rejects missing profile and preserves isolated configuration; stale cache stays invalidated', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'llmeter-claude-reconnect-test-'));
+  t.after(() => rmSync(home, { recursive: true }));
+  const code = `
+    import assert from 'node:assert/strict';
+    import { mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
+    import { join } from 'node:path';
+    import { spawnSync } from 'node:child_process';
+    import { connect, claudeLoginStatus, snapshot } from './web/accounts.mjs';
+    const root = join(process.env.HOME, '.config/llmeter/dashboard/claude');
+    const dir = join(root, 'Personal');
+    const bin = join(process.env.HOME, 'bin');
+    mkdirSync(dir, { recursive: true }); mkdirSync(bin);
+    process.env.PATH = bin + ':' + process.env.PATH;
+    writeFileSync(join(bin, 'claude'), '#!' + process.execPath + '\\n' +
+      'const fs=require("node:fs");const p=require("node:path");const home=process.env.CLAUDE_CONFIG_DIR;const v=fs.readFileSync(p.join(home,"status"),"utf8");const ok=v==="yes";console.log(JSON.stringify({loggedIn:ok,authMethod:ok?"claude.ai":"none",configDirectory:home,email:"private@example.test"}));process.exit(ok?0:1);', {mode:0o700});
+    writeFileSync(join(dir, 'marker'), 'synthetic');
+    const meter = join(dir, 'meter.json');
+    const writeMeter = (date) => writeFileSync(meter, JSON.stringify({ observedAt: date, metrics: [{ label:'5時間', remainingPercent:80,resetsAt:null }] }));
+    writeMeter(new Date(Date.now() - 10000).toISOString());
+    writeFileSync(join(dir, 'status'), 'no');
+    await assert.rejects(connect('claude', 'Typo', () => {}, true), /Existing profile/);
+    await assert.rejects(claudeLoginStatus('Typo'), /Existing Claude profile/);
+    assert.equal(await claudeLoginStatus('Personal'), 'required');
+    assert.deepEqual((await snapshot()).services[0].metrics, []);
+    const { command } = await connect('claude', 'Personal', () => {}, true);
+    assert.ok(command.includes("CLAUDE_CONFIG_DIR='"+dir+"'"));
+    assert.ok(command.includes('observe.mjs'));
+    writeFileSync(join(dir, 'status'), 'yes');
+    assert.equal(await claudeLoginStatus('Personal'), 'connected');
+    assert.deepEqual((await snapshot()).services[0].metrics, []);
+    assert.ok(Number(readFileSync(join(dir, 'reconnect-after'),'utf8')) > 0);
+    const afterRestart = spawnSync(process.execPath, ['--input-type=module', '-e', 'import {snapshot} from "./web/accounts.mjs"; console.log(JSON.stringify(await snapshot()));'], { env: process.env, encoding:'utf8' });
+    assert.equal(afterRestart.status, 0, afterRestart.stderr);
+    assert.deepEqual(JSON.parse(afterRestart.stdout).services[0].metrics, []);
+    writeMeter(new Date(Date.now() + 2000).toISOString());
+    const data = await snapshot();
+    assert.equal(data.services[0].metrics[0].remainingPercent, 80);
+    assert.equal(JSON.stringify(data).includes('private@example.test'), false);
+    assert.deepEqual(readdirSync(root), ['Personal']);
+    assert.equal(readFileSync(join(dir,'marker'),'utf8'), 'synthetic');
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+    env: { ...process.env, HOME: home }, encoding:'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
 });

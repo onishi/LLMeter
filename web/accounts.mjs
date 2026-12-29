@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
@@ -27,6 +27,50 @@ function profiles(id) {
   return readdirSync(join(root, id), { withFileTypes: true })
     .filter((d) => d.isDirectory() && valid.test(d.name))
     .map((d) => d.name);
+}
+
+// Ask the official CLI; never inspect its credential files or expose its JSON.
+export function claudeAuth(home, run = execFile) {
+  return new Promise((done) => {
+    try {
+      run('claude', ['auth', 'status', '--json'], {
+        cwd: home,
+        env: { PATH: process.env.PATH, HOME: homedir(), CLAUDE_CONFIG_DIR: home },
+        timeout: 8000,
+        maxBuffer: 32768,
+      }, (error, stdout) => {
+        try {
+          const status = JSON.parse(stdout);
+          if (status.configDirectory != null &&
+              (typeof status.configDirectory !== 'string' || resolve(status.configDirectory) !== resolve(home)))
+            return done('unknown');
+          if (error?.code === 1 && status.loggedIn === false && status.authMethod === 'none')
+            return done('required');
+          if (!error && status.loggedIn === true && status.authMethod === 'claude.ai')
+            return done('connected');
+        } catch { /* Invalid/unsupported response is not evidence of missing auth. */ }
+        done('unknown');
+      });
+    } catch { done('unknown'); }
+  });
+}
+
+// A non-secret time boundary prevents old cached quotas reappearing after a restart.
+function claudeReconnectAt(home) {
+  try { return Number(readFileSync(join(home, 'reconnect-after'), 'utf8')) || 0; }
+  catch { return 0; }
+}
+function markClaudeReconnect(home) {
+  const file = join(home, 'reconnect-after');
+  const temp = file + '.' + process.pid;
+  writeFileSync(temp, String(Date.now()), { mode: 0o600 });
+  renameSync(temp, file);
+}
+
+export async function claudeLoginStatus(name) {
+  if (typeof name !== 'string' || !valid.test(name) || !profiles('claude').includes(name))
+    throw Error('Existing Claude profile required');
+  return claudeAuth(folder('claude', name));
 }
 
 export function codex(home, onLogin, launch = spawn, timeoutMs = onLogin ? 180000 : 20000) {
@@ -119,14 +163,18 @@ export async function connect(id, name, refresh, existingOnly = false, login = c
   )
     throw Error('Invalid profile');
   const existing = profiles(id);
-  if (existingOnly && (id !== 'codex' || !existing.includes(name)))
-    throw Error('Existing Codex profile required');
+  if (existingOnly && !existing.includes(name))
+    throw Error('Existing profile required');
   if (id === 'codex' && signingIn) throw Error('Login pending');
   if (!existing.includes(name) && existing.length >= 12)
     throw Error('Too many profiles');
   const home = folder(id, name);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   if (id === 'claude') {
+    if (existing.includes(name)) {
+      markClaudeReconnect(home);
+      refresh();
+    }
     const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
     const hook = [
       process.execPath,
@@ -179,9 +227,20 @@ export function metric(label, used, reset) {
 
 async function read(id, name) {
   const home = folder(id, name);
-  try {
-    if (id === 'claude') {
+  if (id === 'claude') {
+    const auth = await claudeAuth(home);
+    if (auth === 'required') {
+      // Do not keep updating disk on every failed check, but invalidate any older observation.
+      try {
+        const { observedAt } = JSON.parse(readFileSync(join(home, 'meter.json'), 'utf8'));
+        if (Date.parse(observedAt) > claudeReconnectAt(home)) markClaudeReconnect(home);
+      } catch { /* No usable quota cache. */ }
+      return { id, name, auth, metrics: [] };
+    }
+    try {
       const data = JSON.parse(readFileSync(join(home, 'meter.json'), 'utf8'));
+      if (Date.parse(data.observedAt) <= claudeReconnectAt(home))
+        return { id, name, auth, metrics: [] };
       const metrics = data.metrics
         .filter(
           (m) =>
@@ -193,10 +252,15 @@ async function read(id, name) {
       return {
         id,
         name,
+        auth,
         observedAt: new Date(data.observedAt).toISOString(),
         metrics,
       };
+    } catch {
+      return { id, name, auth, metrics: [] };
     }
+  }
+  try {
     const { auth, quota } = await codex(home);
     const metrics = [quota?.primary, quota?.secondary]
       .map((w) => {

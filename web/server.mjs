@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
-import { settings, snapshot, connect, loginStatus } from './accounts.mjs';
+import { settings, snapshot, connect, loginStatus, claudeLoginStatus } from './accounts.mjs';
 
 const files = new Map(
   ['index.html', 'style.css', 'app.js'].map((name, i) => [
@@ -116,7 +116,15 @@ createServer(async (req, res) => {
   }
   if (!remote && req.url === '/api/connect/status' && req.method === 'GET' &&
       req.headers['x-llmeter'] === 'status') {
-    return send(200, JSON.stringify({ status: loginStatus(req.headers.profile) }), 'application/json');
+    try {
+      const status = req.headers.provider === 'claude'
+        ? await claudeLoginStatus(req.headers.profile)
+        : loginStatus(req.headers.profile);
+      if (req.headers.provider === 'claude') refresh(true);
+      return send(200, JSON.stringify({ status }), 'application/json');
+    } catch {
+      return send(400);
+    }
   }
   if (req.url !== '/api/usage') return send(404);
   if (remote && req.method === 'PUT') {
