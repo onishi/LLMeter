@@ -18,13 +18,13 @@ select,
   background: white;
   border: 1px solid #dfe3ed;
 }
-header div,
+.toolbar,
 main {
   width: min(94%, 990px);
   margin: auto;
 }
-header div,
-section,
+.toolbar,
+.identity,
 nav,
 .row,
 b {
@@ -33,16 +33,45 @@ b {
   justify-content: space-between;
   gap: 10px;
 }
-header div {
-  height: 72px;
+.toolbar {
+  min-height: 54px;
+  padding: 8px 0;
+  gap: 12px;
+}
+.identity {
+  justify-content: flex-start;
+  gap: 9px;
+  white-space: nowrap;
+}
+.identity #mode {
+  font-size: 11px;
+}
+.toolbar nav {
+  flex: 1;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.toolbar button,
+.toolbar select {
+  white-space: nowrap;
+  border-radius: 8px;
+}
+.toolbar select,
+#add {
+  padding: 7px 11px;
+  font-size: 13px;
+}
+main {
+  padding-top: 12px;
 }
 b {
-  font-size: 21px;
+  font-size: 19px;
   letter-spacing: -0.6px;
 }
 i {
-  width: 27px;
-  height: 26px;
+  width: 22px;
+  height: 21px;
   background: linear-gradient(
     90deg,
     #5243db 25%,
@@ -62,21 +91,9 @@ i {
     0 100%
   );
 }
-section {
-  margin: 52px 0 28px;
-}
-small {
-  color: #5443ca;
-  letter-spacing: 2px;
-  font-weight: 750;
-}
-h1,
 h2 {
-  margin: 5px 0;
-  font-size: clamp(22px, 4vw, 32px);
-}
-h2 {
-  font-size: 20px;
+  margin: 3px 0;
+  font-size: 19px;
 }
 button,
 input,
@@ -102,9 +119,6 @@ button:hover {
 button:disabled {
   opacity: 0.55;
 }
-nav {
-  margin-bottom: 18px;
-}
 span,
 p {
   font-size: 13px;
@@ -112,7 +126,10 @@ p {
   line-height: 1.7;
 }
 #stamp {
-  margin-left: auto;
+  min-width: 0;
+  font-size: 12px;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 #refresh,
 #close {
@@ -123,17 +140,18 @@ p {
 #cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 395px), 1fr));
-  gap: 18px;
-  padding-bottom: 48px;
+  gap: 12px;
+  padding-bottom: 24px;
 }
 article,
 dialog {
-  border-radius: 20px;
-  padding: 26px;
+  border-radius: 14px;
+  padding: 23px;
   box-shadow: 0 4px 12px #26386006;
   min-width: 0;
 }
 article {
+  padding: 16px 18px;
   --ink: #3261cd;
 }
 .claude {
@@ -144,14 +162,14 @@ strong {
   font-size: 14px;
 }
 .row {
-  margin-top: 18px;
+  margin-top: 10px;
 }
 em {
-  font: 650 26px system-ui;
+  font: 650 24px system-ui;
 }
 progress {
   width: 100%;
-  height: 10px;
+  height: 8px;
   border: 0;
   appearance: none;
   background: #eef0f6;
@@ -168,7 +186,7 @@ progress::-webkit-progress-value {
 }
 article span {
   display: block;
-  margin-top: 6px;
+  margin-top: 3px;
 }
 dialog {
   width: min(94%, 460px);
@@ -196,21 +214,49 @@ textarea {
 h2 {
   overflow-wrap: anywhere;
 }
-@media (max-width: 480px) {
-  section {
-    margin: 30px 0 18px;
+@media (max-width: 680px) {
+  .toolbar {
+    flex-wrap: wrap;
+    row-gap: 6px;
   }
-  button,
-  select {
-    padding: 9px;
-    font-size: 12px;
+  .toolbar nav {
+    flex: 1 0 100%;
+    order: 1;
+    justify-content: space-between;
+  }
+  #stamp {
+    margin-left: auto;
+  }
+  #add {
+    margin-left: auto;
+  }
+}
+@media (max-width: 480px) {
+  .toolbar,
+  main {
+    width: 94%;
+  }
+  #cards {
+    gap: 10px;
+  }
+  main {
+    padding-top: 10px;
   }
   article {
-    padding: 19px;
+    padding: 14px;
   }
   #stamp {
     font-size: 11px;
   }
+  .toolbar select,
+  #add {
+    padding: 7px 9px;
+    font-size: 12px;
+  }
+}
+/* Keep the account addition button hidden in receiver mode. */
+#add[hidden] {
+  display: none;
 }
 
 .reconnect {

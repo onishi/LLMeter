@@ -5,27 +5,23 @@
   <title>LLMeter | 利用枠</title>
   <link rel="stylesheet" href="/style.css" />
   <header>
-    <div>
-      <b><i></i> LLMeter</b><span id="mode"></span>
+    <div class="toolbar">
+      <div class="identity">
+        <b><i></i> LLMeter</b><span id="mode"></span>
+      </div>
+      <nav aria-label="一覧の操作">
+        <select aria-label="サービス">
+          <option value="">すべて</option>
+          <option>Claude</option>
+          <option>Codex</option>
+        </select>
+        <span id="stamp" role="status">読み込み中…</span>
+        <button id="refresh" aria-label="更新">↻</button>
+      </nav>
+      <button id="add" hidden>＋ アカウント追加</button>
     </div>
   </header>
   <main>
-    <section>
-      <div>
-        <small>OVERVIEW</small>
-        <h1>利用枠の残量</h1>
-      </div>
-      <button id="add" hidden>＋ アカウント追加</button>
-    </section>
-    <nav>
-      <select aria-label="サービス">
-        <option value="">すべて</option>
-        <option>Claude</option>
-        <option>Codex</option>
-      </select>
-      <span id="stamp" role="status">読み込み中…</span
-      ><button id="refresh" aria-label="更新">↻</button>
-    </nav>
     <div id="cards"></div>
     <dialog>
       <form>
