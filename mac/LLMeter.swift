@@ -1,22 +1,6 @@
 import SwiftUI
 import AppKit
 
-struct Report: Decodable {
-    struct Account: Decodable {
-        struct Window: Decodable {
-            let label: String
-            let remainingPercent: Int
-            let resetsAt: Double?
-        }
-        let id, name: String
-        let observedAt: String?
-        let metrics: [Window]
-        var key: String { id + ":" + name }
-    }
-    let services: [Account]?
-    let updatedAt, error, sync: String?
-}
-
 @MainActor
 final class Monitor: NSObject, ObservableObject, NSApplicationDelegate {
     @Published var accounts: [Report.Account] = []
@@ -67,53 +51,146 @@ final class Monitor: NSObject, ObservableObject, NSApplicationDelegate {
     }
 }
 
-struct Panel: View {
-    @ObservedObject var monitor: Monitor
+private func compactTime(_ date: Date) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "ja_JP")
+    formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "M/d HH:mm"
+    return formatter.string(from: date)
+}
+
+private func observedDate(_ value: String?) -> Date? {
+    guard let value else { return nil }
+    let parser = ISO8601DateFormatter()
+    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let date = parser.date(from: value) { return date }
+    parser.formatOptions = [.withInternetDateTime]
+    return parser.date(from: value)
+}
+
+private struct QuotaCell: View {
+    let metric: Report.Account.Window?
+    let label: String
+    let tint: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("LLMeter").font(.title2.bold())
+        VStack(alignment: .leading, spacing: 3) {
+            if let metric {
+                let remaining = max(0, min(100, metric.remainingPercent))
+                let low = remaining <= 10
+                Text("\(metric.remainingPercent)%")
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(low ? Color.red : Color.primary)
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.secondary.opacity(0.17))
+                        Capsule().fill(low ? Color.red : tint)
+                            .frame(width: geometry.size.width * CGFloat(remaining) / 100)
+                    }
+                }.frame(height: 4)
+                if let reset = metric.resetsAt {
+                    let date = Date(timeIntervalSince1970: reset)
+                    Text("↻ " + compactTime(date))
+                        .font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary)
+                        .lineLimit(1).help(date.formatted(date: .abbreviated, time: .shortened))
+                } else {
+                    Text("リセット時刻不明").font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("—").font(.system(size: 16, weight: .medium)).foregroundStyle(.secondary)
+                Text("未取得").font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(label + (metric.map { " 残り \($0.remainingPercent)%" } ?? " 未取得") + (metric?.resetsAt.map { " リセット " + Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .shortened) } ?? ""))
+    }
+}
+
+struct Panel: View {
+    @ObservedObject var monitor: Monitor
+    private let accountWidth: CGFloat = 124
+    private let quotaWidth: CGFloat = 105
+    private let gap: CGFloat = 12
+
+    private func row(_ row: QuotaRow) -> some View {
+        let tint: Color = row.account.id == "claude" ? .orange : .blue
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: gap) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.account.id.capitalized)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(tint)
+                    Text(row.account.name).font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1).help(row.account.name)
+                    if let date = observedDate(row.account.observedAt) {
+                        Text("観測 " + compactTime(date))
+                            .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                            .help(date.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }.frame(width: accountWidth, alignment: .leading)
+                QuotaCell(metric: row.fiveHour, label: "5時間", tint: tint).frame(width: quotaWidth)
+                QuotaCell(metric: row.sevenDay, label: "7日間", tint: tint).frame(width: quotaWidth)
+            }.frame(minHeight: 42, alignment: .topLeading)
+            // Codex can return windows other than the two standard durations.
+            ForEach(row.extra.indices, id: \.self) { index in
+                let metric = row.extra[index]
+                HStack(alignment: .top, spacing: gap) {
+                    Text(metric.label).font(.system(size: 11)).foregroundStyle(.secondary)
+                        .lineLimit(1).help(metric.label)
+                        .frame(width: accountWidth, alignment: .trailing)
+                    QuotaCell(metric: metric, label: metric.label, tint: tint)
+                        .frame(width: quotaWidth * 2 + gap)
+                }
+            }
+        }.padding(.vertical, 6)
+    }
+
+    private func tableRows(_ rows: [QuotaRow]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(rows) { entry in
+                row(entry)
+                if entry.id != rows.last?.id { Divider() }
+            }
+        }
+    }
+
+    var body: some View {
+        let rows = monitor.accounts.map { QuotaRow($0) }
+        let estimatedHeight = rows.count * 58 + rows.reduce(0) { $0 + $1.extra.count * 47 }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("LLMeter").font(.system(size: 16, weight: .bold))
                 Spacer()
                 Text(monitor.status).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).help(monitor.status)
                 Button { Task { await monitor.reload(force: true) } } label: {
                     Image(systemName: "arrow.clockwise")
-                }.disabled(monitor.busy)
+                }.disabled(monitor.busy).help("利用枠を更新")
             }
-            if monitor.accounts.isEmpty { Text("Web 画面からアカウントを追加できます。") }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(monitor.accounts, id: \.key) { account in
-                        Text(account.id.capitalized + "  ·  " + account.name).bold()
-                        if let stamp = account.observedAt {
-                            Text("観測 " + stamp).font(.caption).foregroundStyle(.secondary)
-                        }
-                        let active = account.metrics.filter { ($0.resetsAt ?? .infinity) > Date().timeIntervalSince1970 }
-                        if active.isEmpty { Text("利用枠のデータなし").foregroundStyle(.secondary) }
-                        ForEach(active.indices, id: \.self) { index in
-                            let metric = active[index]
-                            HStack {
-                                Text(metric.label)
-                                Spacer()
-                                if let reset = metric.resetsAt {
-                                    Text(Date(timeIntervalSince1970: reset).formatted(date: .abbreviated, time: .shortened) + " ↻")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Text("\(metric.remainingPercent)%").monospacedDigit()
-                            }
-                            ProgressView(value: Double(metric.remainingPercent), total: 100)
-                                .tint(account.id == "claude" ? .orange : .blue)
-                        }
-                        Divider()
-                    }
+            if rows.isEmpty {
+                Text("Web 画面からアカウントを追加できます。")
+                    .font(.callout).foregroundStyle(.secondary).padding(.vertical, 12)
+            } else {
+                HStack(spacing: gap) {
+                    Text("アカウント").frame(width: accountWidth, alignment: .leading)
+                    Text("5時間").frame(width: quotaWidth, alignment: .leading)
+                    Text("7日間").frame(width: quotaWidth, alignment: .leading)
+                }.font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                Divider()
+                if estimatedHeight > 350 {
+                    ScrollView { tableRows(rows) }.frame(height: 350)
+                } else {
+                    tableRows(rows)
                 }
-            }.frame(height: min(360, CGFloat(monitor.accounts.count) * 180))
+                Divider()
+            }
             HStack {
                 Button("Web で表示・アカウント追加") { NSWorkspace.shared.open(monitor.home) }
                 Spacer()
                 Button("終了") { NSApp.terminate(nil) }
-            }
-        }.padding(18).frame(width: 370)
+            }.font(.system(size: 12))
+        }.padding(14).frame(width: accountWidth + quotaWidth * 2 + gap * 2 + 32)
     }
 }
 
