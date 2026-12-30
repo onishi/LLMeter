@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { refreshClaudeUsage } from './claude-refresh.mjs';
+import { collectClaudeOAuthExperiment } from './providers/claude-oauth-experiment.mjs';
 import { collectUsage } from './collect.mjs';
 import { formatSnapshot } from './format.mjs';
 import { connectGitHub } from './github-auth.mjs';
@@ -9,12 +10,14 @@ export const VERSION = '1.0.0';
 export const HELP = `Usage: llmeter [options]
        llmeter auth github [--no-open]
        llmeter refresh claude [--json] [--no-color]
+       llmeter experiment claude-oauth [--json] [--no-color]
 
 Local quota meter for Claude, Codex, and GitHub Copilot.
 
 Commands:
   auth github        Connect a Plan: Read token using macOS Keychain
   refresh claude     Refresh Claude quotas through the official Claude CLI
+  experiment claude-oauth  One-shot personal usage API experiment (macOS; unofficial)
 
 Options:
   --json             Output the normalized payload as JSON
@@ -30,6 +33,17 @@ export function parseArgs(args) {
     options.command = 'auth-github';
     for (const argument of args.slice(2)) {
       if (argument === '--no-open') options.openBrowser = false;
+      else if (argument === '-h' || argument === '--help') options.help = true;
+      else throw new Error(`Unknown option: ${argument}`);
+    }
+    return options;
+  }
+  if (args[0] === 'experiment') {
+    if (args[1] !== 'claude-oauth') throw new Error('Usage: llmeter experiment claude-oauth [--json] [--no-color]');
+    options.command = 'experiment-claude-oauth';
+    for (const argument of args.slice(2)) {
+      if (argument === '--json') options.json = true;
+      else if (argument === '--no-color') options.color = false;
       else if (argument === '-h' || argument === '--help') options.help = true;
       else throw new Error(`Unknown option: ${argument}`);
     }
@@ -85,6 +99,7 @@ export async function runCli(args, {
   wait = delay,
   authenticateGitHub = connectGitHub,
   refreshClaude = refreshClaudeUsage,
+  experimentClaude = collectClaudeOAuthExperiment,
 } = {}) {
   let options;
   try {
@@ -104,6 +119,18 @@ export async function runCli(args, {
   }
   if (options.command === 'auth-github') {
     return authenticateGitHub({ stdin, stdout, stderr, openBrowser: options.openBrowser });
+  }
+  if (options.command === 'experiment-claude-oauth') {
+    const service = await experimentClaude();
+    const payload = { version: 1, updatedAt: new Date().toISOString(), services: [service] };
+    outputSnapshot(payload, options, stdout);
+    if (!options.json) {
+      stdout.write('実験機能：非公開APIのため動作は保証されません。\n');
+      const pace = service.weeklyPace;
+      if (pace) stdout.write(`週間枠の推定ペース：経過 ${pace.elapsedPercent}%、予測消費 ${pace.projectedUsedPercent}%、残り1日あたり ${pace.dailyRemainingPercent}%\n`);
+      if (service.retryAfterSeconds != null) stdout.write(`再確認まで最低 ${service.retryAfterSeconds} 秒待ってください。\n`);
+    }
+    return service.status === 'connected' ? 0 : 1;
   }
   if (options.command === 'refresh-claude') {
     stderr.write('Claudeの利用枠を更新中…\n');
