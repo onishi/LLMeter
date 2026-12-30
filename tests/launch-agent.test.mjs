@@ -22,6 +22,29 @@ test('launch agent contains absolute paths, escaped XML, no inherited credential
   assert.doesNotMatch(result.stdout, /relative|not-to-be-saved/);
 });
 
+test('a busy port fails cleanly without replacing the listener', { timeout: 10000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'llmeter-busy-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const reservation = createServer(socket => socket.end('occupied'));
+  reservation.listen(0, '127.0.0.1');
+  await once(reservation, 'listening');
+  t.after(() => new Promise(resolve => reservation.close(resolve)));
+  const port = reservation.address().port;
+  const child = spawn(process.execPath, ['web/server.mjs'], {
+    env: { HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'fixture-profile'), LLMETER_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  const [code] = await once(child, 'close');
+  assert.equal(code, 1);
+  assert.match(stderr, new RegExp('127\\.0\\.0\\.1:' + port));
+  assert.ok(stderr.includes('LLMETER_PORT=' + (port === 49329 ? 49330 : 49329)));
+  assert.doesNotMatch(stderr, /Unhandled 'error' event/);
+  assert.equal(reservation.listening, true);
+});
+
 for (const remote of [false, true]) {
   test(`health endpoint identifies ${remote ? 'receiver' : 'local'} mode without profile data`, { timeout: 10000 }, async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'llmeter-health-'));

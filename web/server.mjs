@@ -77,7 +77,7 @@ function refresh(force = false) {
   return pending;
 }
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   const send = (code, body = '', type = 'text/plain') => {
     res.writeHead(code, {
       'Content-Type': type + '; charset=utf-8',
@@ -192,7 +192,20 @@ createServer(async (req, res) => {
   else if (req.method !== 'GET') return send(405);
   if (pending && !latest) await pending;
   send(200, JSON.stringify({ ...latest, remote }), 'application/json');
-}).listen(port, '127.0.0.1', () => {
+});
+server.on('error', (error) => {
+  if (error.code === 'EADDRINUSE') {
+    console.error('LLMeter: ' + host + ' は既に使用されています。');
+    console.error('既存の LLMeter なら、起動し直す前にそのサーバーを停止してください。');
+    console.error('使用中のプロセスを確認: lsof -nP -iTCP:' + port + ' -sTCP:LISTEN');
+    console.error('別ポートで Web を試す場合: LLMETER_PORT=' + (port === 49329 ? 49330 : 49329) + ' node web/server.mjs' + (remote ? ' --receiver' : ''));
+    console.error('同じアカウントの収集サーバーを複数同時に動かさないでください。');
+    process.exitCode = 1;
+    return;
+  }
+  throw error;
+});
+server.listen(port, '127.0.0.1', () => {
   console.log('LLMeter http://' + host);
   if (!remote) {
     refresh();
