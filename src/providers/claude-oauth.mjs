@@ -39,7 +39,9 @@ export function createClaudeOAuthCollector({
         last = { id: 'claude', source: 'Claude OAuth usage (experimental)', experimental: true,
           status: 'error', message: '利用枠を取得できませんでした。', metrics: [] };
       }
-      authBlocked = last.status === 'not_connected';
+      // An expired token was never sent, and Claude Code renews it in the Keychain.
+      // Look again after the interval. Any other auth failure waits for a restart.
+      authBlocked = last.status === 'not_connected' && !last.credentialExpired;
       // Retry-After is never shortened. A missing header uses the same minimum.
       const retryMs = Number.isFinite(last.retryAfterSeconds) ? last.retryAfterSeconds * 1000 : 0;
       nextAt = now().getTime() + Math.max(MIN_INTERVAL_MS, retryMs);

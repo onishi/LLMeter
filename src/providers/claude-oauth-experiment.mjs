@@ -46,8 +46,11 @@ export async function readDefaultMacCredential({
     if (typeof token !== 'string' || !/^sk-ant-oat[\w.-]+$/u.test(token)) {
       return { problem: '対応するサブスクリプションOAuth認証情報を確認できませんでした。' };
     }
-    if (!Number.isFinite(oauth.expiresAt) || oauth.expiresAt <= now().getTime()) {
-      return { problem: 'OAuth認証の有効期限が切れているか確認できません。公式Claude Codeで再認証してください。' };
+    if (!Number.isFinite(oauth.expiresAt)) {
+      return { problem: 'OAuth認証の有効期限を確認できません。公式Claude Codeで再認証してください。' };
+    }
+    if (oauth.expiresAt <= now().getTime()) {
+      return { expired: true, problem: 'OAuthトークンの有効期限が切れています。公式Claude Codeが更新するか再認証すると、次の取得から使えます。' };
     }
     if (!Array.isArray(oauth.scopes) || !oauth.scopes.includes('user:profile')) {
       return { problem: '利用枠の読み取りに必要なOAuthスコープを確認できません。' };
@@ -125,7 +128,9 @@ export async function collectClaudeOAuthExperiment({
 } = {}) {
   try {
     const credential = await readCredential({ now });
-    if (credential.problem) return failure(credential.problem, 'not_connected');
+    if (credential.problem) {
+      return failure(credential.problem, 'not_connected', credential.expired ? { credentialExpired: true } : {});
+    }
     if (typeof credential.token !== 'string' || !/^sk-ant-oat[\w.-]+$/u.test(credential.token)) return failure('対応するOAuth認証情報がありません。', 'not_connected');
     const response = await fetchImpl(USAGE_URL, {
       method: 'GET',

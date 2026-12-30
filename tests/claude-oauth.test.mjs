@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClaudeOAuthCollector, MIN_INTERVAL_MS } from '../src/providers/claude-oauth.mjs';
+import { collectClaudeOAuthExperiment, readDefaultMacCredential } from '../src/providers/claude-oauth-experiment.mjs';
 import { dashboardOAuthService } from '../web/accounts.mjs';
 import { parseArgs, runCli } from '../src/cli.mjs';
 
@@ -65,6 +66,64 @@ test('auth error stops subsequent background requests until restart', async () =
   const blocked=await c();
   assert.equal(blocked.status,'not_connected');
   assert.equal(calls,1);
+});
+// Fake Keychain and API. No real credential or network is used.
+function fakeMac() {
+  const mac = {t:start, token:'sk-ant-oat-TEST-FAKE-OLD', expiresAt:start+60000, httpStatus:200, reads:0, sent:[], keychainError:false};
+  const now = () => new Date(mac.t);
+  const runCommand = async () => {
+    mac.reads++;
+    if (mac.keychainError) throw new Error('denied');
+    return {stdout:JSON.stringify({claudeAiOauth:{accessToken:mac.token,expiresAt:mac.expiresAt,scopes:['user:profile']}})};
+  };
+  const fetchImpl = async (url,options) => {
+    mac.sent.push(options.headers.Authorization);
+    return new Response(JSON.stringify({seven_day:{utilization:25,resets_at:'2027-01-04T00:00:00Z'}}),
+      {status:mac.httpStatus,headers:{'content-type':'application/json'}});
+  };
+  mac.collect = createClaudeOAuthCollector({now,probe:()=>collectClaudeOAuthExperiment({now,fetchImpl,
+    readCredential:()=>readDefaultMacCredential({platform:'darwin',environment:{},username:()=>'tester',now,runCommand})})});
+  return mac;
+}
+test('an expired token pauses collection and resumes once Claude Code has renewed it', async () => {
+  const mac = fakeMac();
+  assert.equal((await mac.collect()).status,'connected');
+  mac.t += MIN_INTERVAL_MS;
+  const expired = await mac.collect();
+  assert.equal(expired.status,'not_connected');
+  assert.equal(expired.credentialExpired,true);
+  assert.deepEqual(expired.metrics,[]);
+  assert.equal(dashboardOAuthService(expired,new Date(mac.t)).auth,'expired');
+  assert.equal(mac.sent.length,1,'an expired token is never sent');
+  // The minimum interval also applies to reading the Keychain again.
+  mac.t += MIN_INTERVAL_MS-1;
+  assert.equal((await mac.collect()).cached,true);
+  assert.equal(mac.reads,2);
+  mac.t += 1;
+  assert.equal((await mac.collect()).status,'not_connected');
+  assert.equal(mac.reads,3);
+  assert.equal(mac.sent.length,1);
+  mac.token = 'sk-ant-oat-TEST-FAKE-NEW';
+  mac.expiresAt = mac.t+8*3600000;
+  mac.t += MIN_INTERVAL_MS;
+  const renewed = await mac.collect();
+  assert.equal(renewed.status,'connected');
+  assert.equal(renewed.credentialExpired,undefined);
+  assert.deepEqual(mac.sent,['Bearer sk-ant-oat-TEST-FAKE-OLD','Bearer sk-ant-oat-TEST-FAKE-NEW']);
+  assert.ok(!JSON.stringify([expired,renewed]).includes('TEST-FAKE'));
+});
+test('a rejected token or an unreadable Keychain still stops collection until restart', async () => {
+  for (const problem of [{httpStatus:401},{httpStatus:403},{keychainError:true}]) {
+    const mac = Object.assign(fakeMac(),problem);
+    const first = await mac.collect();
+    assert.equal(first.status,'not_connected');
+    assert.equal(dashboardOAuthService(first,new Date(mac.t)).auth,'required');
+    const requests = mac.sent.length;
+    Object.assign(mac,{httpStatus:200,keychainError:false,t:mac.t+86400000,expiresAt:mac.t+2*86400000});
+    assert.equal((await mac.collect()).status,'not_connected');
+    assert.equal(mac.reads,1);
+    assert.equal(mac.sent.length,requests);
+  }
 });
 test('dashboard OAuth is a distinct default profile with only sanitized quota fields', () => {
   const result=dashboardOAuthService({...service(),token:'never-show-raw',cached:true,

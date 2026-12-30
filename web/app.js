@@ -57,6 +57,8 @@ function render() {
           : oauth
             ? auth === 'required'
               ? '公式 Claude Code で claude auth login を実行し、収集サーバーを再起動してください。'
+              : auth === 'expired'
+                ? 'トークンの期限が切れています。公式 Claude Code が更新するか再認証すると、次の取得で自動的に再開します。'
               : service.retryAfterSeconds != null
                 ? 'レート制限中。次回取得まで最低 ' + service.retryAfterSeconds + ' 秒。'
                 : 'OAuthの利用枠は未取得です。次回取得を待つか、公式CLIで確認してください。'

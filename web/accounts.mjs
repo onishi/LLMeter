@@ -58,7 +58,7 @@ export function dashboardOAuthService(service, now = new Date()) {
   const observedAt = Number.isFinite(Date.parse(service.observedAt)) ?
     new Date(service.observedAt).toISOString() : null;
   return { id: 'claude', name: 'Default OAuth (実験)', source: 'oauth-experiment',
-    auth: service.status === 'not_connected' ? 'required' : metrics.length ? 'connected' : 'unknown',
+    auth: service.status === 'not_connected' ? (service.credentialExpired ? 'expired' : 'required') : metrics.length ? 'connected' : 'unknown',
     observedAt, cached: service.cached === true, metrics,
     ...(Number.isFinite(service.retryAfterSeconds) && service.retryAfterSeconds >= 0 ?
       { retryAfterSeconds: Math.ceil(service.retryAfterSeconds) } : {}) };
