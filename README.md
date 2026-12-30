@@ -94,9 +94,9 @@ llmeter refresh claude
 
 このコマンドは公式Claude CLIの`/usage`を短時間だけ実行します。モデルへプロンプトを送らず、Claudeの認証情報を直接読み取りません。
 
-## Claude OAuth 利用枠取得（個人用・実験）
+## Claude OAuth 利用枠取得
 
-既定の status line / `refresh claude` と通常のダッシュボード収集は変更しません。本人の Mac で明示的に選ぶ、非公開 API の個人用実験です。
+これは非公開 API の個人用利用の実験です。
 
 ```bash
 node bin/llmeter.mjs experiment claude-oauth --json
@@ -113,7 +113,6 @@ node bin/llmeter.mjs --claude-source oauth --watch 60
 - `GET https://api.anthropic.com/api/oauth/usage` へ OAuth アクセストークンを使い、固定の HTTPS エンドポイント以外に送信しません。認証情報の出力・永続化・更新・再認証・他のアカウントへのフォールバックは行いません。
 - Claude Code を起動したりモデルにプロンプトを送ったりしません。401/403、429、通信エラー、未知の応答は失敗として扱い、自動再試行しません。429 の場合は Retry-After があれば記録します。
 - 実際に応答に含まれる有効な利用枠だけを正規化します。利用率は実測値、週間ペースは明示した推定値です。追加クレジットの単位や仕様が未確認のため初回実験では扱いません。JSON のリセット時刻は既存契約の Unix 秒と ISO 8601 形式を両方出力します。
-- [Anthropic の認証方針](https://code.claude.com/docs/en/legal-and-compliance) に注意してください。これは非公開 API の本人・ローカル・非商用の読み取り実験で、公式サポートや許可が明示された公開 API ではありません。第三者の認証情報の取得、共有、仲介やリモートサーバーでの認証情報の利用は対象外です。本人のローカルでの任意の取得に限定します。認証失敗時は公式 CLI を利用してください。
 - Web/Mac版は[ダッシュボードの任意設定](web/README.md#claude-oauth-利用枠取得個人用実験)から有効化できます。既存の専用プロフィールへの切り替えはしません。
 - 参考: [CodexBar の Claude 取得仕様](https://github.com/steipete/CodexBar/blob/main/docs/claude.md)。
 
