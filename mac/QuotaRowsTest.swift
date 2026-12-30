@@ -66,6 +66,12 @@ struct QuotaRowsTest {
         let weekHalf = start.addingTimeInterval(3.5 * 24 * 3600)
         precondition(QuotaPace(metric("7日間", 50, week), observedAt: weekHalf, now: weekHalf)?.ratio == 1)
         precondition(QuotaPace.duration(for: "1440分") == 86400)
+        let oauthJson = """
+        {"id":"claude","name":"Default OAuth (実験)","observedAt":"2026-12-30T00:00:00Z","source":"oauth-experiment","cached":true,"auth":"connected","metrics":[{"label":"7日間","remainingPercent":0,"resetsAt":1798761600}]}
+        """
+        let oauth = try! JSONDecoder().decode(Report.Account.self, from: Data(oauthJson.utf8))
+        precondition(oauth.source == "oauth-experiment" && oauth.cached == true && oauth.auth == "connected")
+        precondition(QuotaRow(oauth, now: now).sevenDay?.remainingPercent == 0)
         print("QuotaRows: all checks passed")
     }
 }

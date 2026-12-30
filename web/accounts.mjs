@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from 
 import { join, resolve } from 'node:path';
 import { homedir, userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { collectClaudeOAuth } from '../src/providers/claude-oauth.mjs';
 
 const root = join(homedir(), '.config', 'llmeter', 'dashboard');
 const valid = /^[A-Za-z0-9_-]{1,32}$/;
@@ -20,6 +21,47 @@ export function settings() {
   } catch (e) {
     if (e.code !== 'ENOENT') throw e;
   }
+}
+
+// The opt-in is a separate default-profile reading, never paired with the
+// named isolated profiles. The file contains only a boolean.
+export function oauthEnabled() {
+  try { return JSON.parse(readFileSync(join(root, 'claude-oauth.json'), 'utf8')).enabled === true; }
+  catch { return false; }
+}
+
+export function setOAuthEnabled(enabled) {
+  if (typeof enabled !== 'boolean') throw Error('Invalid setting');
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const file = join(root, 'claude-oauth.json');
+  const temp = file + '.' + process.pid;
+  writeFileSync(temp, JSON.stringify({ enabled }), { mode: 0o600 });
+  renameSync(temp, file);
+  if (!enabled) collectClaudeOAuth.invalidate();
+  return enabled;
+}
+
+// Whitelist labels and numeric fields; no account identity or raw response
+// is available to the dashboard, receiver, or native app.
+export function dashboardOAuthService(service, now = new Date()) {
+  const labels = { 'five-hour': '5時間', 'seven-day': '7日間',
+    'seven-day-sonnet': '7日間 Sonnet', 'seven-day-opus': '7日間 Opus',
+    'seven-day-fable': '7日間 Fable', 'seven-day-cowork': '7日間 Cowork',
+    'seven-day-oauth-apps': '7日間 OAuth apps' };
+  const metrics = service.status === 'connected' ? (service.metrics ?? []).flatMap(m => {
+    if (!Object.hasOwn(labels, m.id) || !Number.isFinite(m.remainingPercent) ||
+        m.remainingPercent < 0 || m.remainingPercent > 100 ||
+        !Number.isFinite(m.resetsAt) || m.resetsAt <= now.getTime() / 1000) return [];
+    // Native app uses integer percentages, matching the existing dashboard.
+    return [{ label: labels[m.id], remainingPercent: Math.round(m.remainingPercent), resetsAt: m.resetsAt }];
+  }) : [];
+  const observedAt = Number.isFinite(Date.parse(service.observedAt)) ?
+    new Date(service.observedAt).toISOString() : null;
+  return { id: 'claude', name: 'Default OAuth (実験)', source: 'oauth-experiment',
+    auth: service.status === 'not_connected' ? 'required' : metrics.length ? 'connected' : 'unknown',
+    observedAt, cached: service.cached === true, metrics,
+    ...(Number.isFinite(service.retryAfterSeconds) && service.retryAfterSeconds >= 0 ?
+      { retryAfterSeconds: Math.ceil(service.retryAfterSeconds) } : {}) };
 }
 
 function profiles(id) {
@@ -278,11 +320,9 @@ async function read(id, name) {
   }
 }
 
-export async function snapshot() {
-  const services = await Promise.all(
-    ['claude', 'codex'].flatMap((id) =>
-      profiles(id).map((name) => read(id, name)),
-    ),
-  );
-  return { updatedAt: new Date().toISOString(), services };
+export async function snapshot({ enabled = oauthEnabled(), collectOAuth = collectClaudeOAuth } = {}) {
+  const other = ['claude', 'codex'].flatMap((id) => profiles(id).map((name) => read(id, name)));
+  if (enabled) other.push(collectOAuth().then(service => dashboardOAuthService(service)));
+  const services = await Promise.all(other);
+  return { updatedAt: new Date().toISOString(), oauthEnabled: enabled, services };
 }

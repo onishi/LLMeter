@@ -59,21 +59,21 @@ test('makes one HTTPS GET to fixed endpoint, does not expose token or raw fields
   assert.ok(!Object.hasOwn(service,'credentials'));
 });
 
-test('fails closed on missing/expired credential and alternate profile', () => {
+test('fails closed on missing/expired credential and alternate profile', async () => {
   const fake = ({expiresAt=now().getTime()+60000,scopes=['user:profile']}={}) => () =>
     ({status:0,stdout:JSON.stringify({claudeAiOauth:{accessToken:mockToken,expiresAt,scopes,refreshToken:'DO NOT PRINT'}})});
   const common={platform:'darwin',environment:{},now,username:()=> 'tester'};
-  const read = readDefaultMacCredential({...common,spawnCommand:(command,args)=>{
+  const read = await readDefaultMacCredential({...common,runCommand:(command,args)=>{
     assert.equal(command,'/usr/bin/security');
     assert.deepEqual(args,['find-generic-password','-s','Claude Code-credentials','-a','tester','-w']);
     return fake()();
   }});
   assert.equal(read.token,mockToken);
   for (const options of [{platform:'linux'},{environment:{CLAUDE_CONFIG_DIR:'/another'}},{environment:{ANTHROPIC_API_KEY:'not-real'}}]) {
-    assert.ok(readDefaultMacCredential({...common,...options,spawnCommand:()=>assert.fail('must not read keychain')}).problem);
+    assert.ok((await readDefaultMacCredential({...common,...options,runCommand:()=>assert.fail('must not read keychain')})).problem);
   }
   for (const opt of [{expiresAt:now().getTime()-1},{scopes:[]},{expiresAt:undefined,scopes:[]}]) {
-    const result=readDefaultMacCredential({...common,spawnCommand:fake(opt)});
+    const result=await readDefaultMacCredential({...common,runCommand:fake(opt)});
     assert.ok(result.problem); assert.ok(!JSON.stringify(result).includes(mockToken));
   }
 });

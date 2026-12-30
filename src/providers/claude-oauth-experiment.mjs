@@ -1,9 +1,10 @@
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { userInfo } from 'node:os';
 import { disconnected } from '../service.mjs';
 
-// Experimental, undocumented endpoint. Not used by regular collection, watch,
-// Dashboard, sync, or refresh. Never send a credential anywhere else.
+// Experimental, undocumented endpoint. Called only by explicit one-shot or
+// opted-in local collector. Never send a credential anywhere else.
 export const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const SOURCE = 'Claude OAuth usage (experimental)';
 const WINDOWS = [
@@ -25,10 +26,10 @@ function failure(message, status = 'unavailable', details = {}) {
 
 // Read only the existing default-profile Keychain item, under the current
 // macOS account. Do not search other accounts or refresh/write credentials.
-export function readDefaultMacCredential({
+export async function readDefaultMacCredential({
   environment = process.env,
   platform = process.platform,
-  spawnCommand = spawnSync,
+  runCommand = promisify(execFile),
   username = () => userInfo().username,
   now = () => new Date(),
 } = {}) {
@@ -37,10 +38,9 @@ export function readDefaultMacCredential({
     return { problem: '別プロフィールまたはAPI・ゲートウェイ用の環境変数が設定されています。既定のサブスクリプション環境で実行してください。' };
   }
   try {
-    const result = spawnCommand('/usr/bin/security', [
+    const result = await runCommand('/usr/bin/security', [
       'find-generic-password', '-s', 'Claude Code-credentials', '-a', username(), '-w',
-    ], { encoding: 'utf8', timeout: 20_000, maxBuffer: 128 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-    if (result.status !== 0 || result.error) return { problem: '既定のClaude Code認証情報を読み取れませんでした。公式CLIのログイン状態とKeychainの許可を確認してください。' };
+    ], { encoding: 'utf8', timeout: 20_000, maxBuffer: 128 * 1024 });
     const oauth = JSON.parse(result.stdout)?.claudeAiOauth;
     const token = oauth?.accessToken;
     if (typeof token !== 'string' || !/^sk-ant-oat[\w.-]+$/u.test(token)) {
@@ -55,7 +55,7 @@ export function readDefaultMacCredential({
     return { token };
   } catch {
     // Credential JSON and subprocess output can contain secrets. Do not print.
-    return { problem: '既定のClaude Code認証情報の形式を確認できませんでした。' };
+    return { problem: '既定のClaude Code認証情報を読み取れませんでした。公式CLIのログイン状態とKeychainの許可を確認してください。' };
   }
 }
 
@@ -80,7 +80,7 @@ export function weeklyPace(metrics, time) {
   const remainingSeconds = weekly.resetsAt - time.getTime() / 1000;
   const elapsed = WEEK_SECONDS - remainingSeconds;
   // A reset or an unusually long granted window cannot yield a valid projection.
-  if (!(remainingSeconds > 0 && elapsed > 0)) return null;
+  if (!(remainingSeconds > 0 && elapsed >= 60)) return null;
   const elapsedPercent = 100 * elapsed / WEEK_SECONDS;
   return { estimated: true, elapsedPercent: round(elapsedPercent),
     projectedUsedPercent: round(100 * weekly.usedPercent / elapsedPercent),
@@ -116,7 +116,7 @@ async function readBoundedJson(response) {
   }
 }
 
-// This is only called by the explicitly named one-shot experiment command.
+// Called by the explicit experiment or by the opt-in rate-limited collector.
 // No retries, no credential cache or token refresh, and no raw response logging.
 export async function collectClaudeOAuthExperiment({
   readCredential = readDefaultMacCredential,
@@ -124,7 +124,7 @@ export async function collectClaudeOAuthExperiment({
   now = () => new Date(),
 } = {}) {
   try {
-    const credential = readCredential({ now });
+    const credential = await readCredential({ now });
     if (credential.problem) return failure(credential.problem, 'not_connected');
     if (typeof credential.token !== 'string' || !/^sk-ant-oat[\w.-]+$/u.test(credential.token)) return failure('対応するOAuth認証情報がありません。', 'not_connected');
     const response = await fetchImpl(USAGE_URL, {

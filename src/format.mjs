@@ -172,6 +172,11 @@ export function formatSnapshot(payload, {
 
     if (connected) {
       for (const metric of service.metrics) lines.push(metricLine(metric, referenceDate, options));
+      if (service.experimental) {
+        lines.push('  OAuth 実験' + (service.cached ? ' · キャッシュ' : ' · 実測'));
+        const pace = service.weeklyPace;
+        if (pace) lines.push(`  週間の推定：経過 ${pace.elapsedPercent}% / 予測消費 ${pace.projectedUsedPercent}% / 残り1日あたり ${pace.dailyRemainingPercent}%`);
+      }
     } else {
       const source = service.source ? `${service.source} · ` : '';
       const detail = `${source}${service.message || '利用枠を取得できませんでした。'}`;

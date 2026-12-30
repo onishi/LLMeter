@@ -19,25 +19,32 @@ function append(parent, tag, value) {
 let data,
   busy = false,
   reconnect = false,
-  dialogRun = 0;
+  dialogRun = 0,
+  oauthBusy = false;
 function render() {
   const cards = $('#cards');
   cards.replaceChildren();
   $('#mode').textContent = data.remote ? '同期ビュー' : 'この Mac';
   $('#add').hidden = data.remote;
+  const toggle = $('#oauth-toggle');
+  toggle.hidden = data.remote || data.oauthEnabled === undefined;
+  toggle.textContent = data.oauthEnabled ? 'OAuth実験を停止' : '既定Claude OAuthを有効化（実験）';
+  toggle.disabled = oauthBusy;
   $('#stamp').textContent = data.updatedAt
     ? time(data.updatedAt) +
       ' 更新' +
       (data.sync === 'error' ? ' ・同期失敗' : data.sync ? ' ・同期済み' : '')
     : '';
   for (const service of data.services ?? []) {
-    const { id, name, metrics, observedAt, auth } = service;
+    const { id, name, metrics, observedAt, auth, source, cached } = service;
+    const oauth = source === 'oauth-experiment';
     if ($('select').value && $('select').value !== names[id]) continue;
     const card = append(cards, 'article');
     card.className = id;
     append(card, 'strong', names[id]);
     append(card, 'h2', name);
-    if (observedAt) append(card, 'span', '観測 ' + time(observedAt));
+    if (observedAt) append(card, 'span', '観測 ' + time(observedAt) + (cached ? '（キャッシュ）' : ''));
+    if (oauth) append(card, 'span', 'OAuth内部API（実験）');
     const active = metrics.filter(
       (m) => !m.resetsAt || m.resetsAt > Date.now() / 1000,
     );
@@ -47,7 +54,13 @@ function render() {
         'p',
         data.remote
           ? '利用枠を取得できません。収集元の Mac で確認してください。'
-          : auth === 'required'
+          : oauth
+            ? auth === 'required'
+              ? '公式 Claude Code で claude auth login を実行し、収集サーバーを再起動してください。'
+              : service.retryAfterSeconds != null
+                ? 'レート制限中。次回取得まで最低 ' + service.retryAfterSeconds + ' 秒。'
+                : 'OAuthの利用枠は未取得です。次回取得を待つか、公式CLIで確認してください。'
+            : auth === 'required'
             ? '未認証です。再接続してください。'
             : id === 'claude'
               ? auth === 'connected'
@@ -57,7 +70,7 @@ function render() {
       );
     if (active.length && id === 'claude' && !data.remote && auth === 'unknown')
       append(card, 'p', '認証状態は未確認です（最後の観測値を表示）。');
-    if (!data.remote) {
+    if (!data.remote && !oauth) {
       const button = append(card, 'button', '再接続');
       button.className = 'reconnect';
       button.setAttribute('aria-label', names[id] + ' ' + name + ' を再接続');
@@ -74,6 +87,14 @@ function render() {
       bar.setAttribute('aria-label', m.label + 'の残量');
       if (m.resetsAt)
         append(card, 'span', time(m.resetsAt * 1000) + ' にリセット');
+      if (oauth && m.label === '7日間' && m.resetsAt && observedAt) {
+        const duration = 7 * 86400;
+        const elapsed = Date.parse(observedAt) / 1000 - (m.resetsAt - duration);
+        if (elapsed >= 60 && elapsed < duration) {
+          const ratio = (100 - m.remainingPercent) * duration / elapsed;
+          append(card, 'span', '週間消費予測 ' + ratio.toFixed(1) + '%（推定）');
+        }
+      }
     }
   }
   if (!cards.children.length)
@@ -108,6 +129,21 @@ async function load(force = false) {
   }
 }
 $('#refresh').onclick = () => load(true);
+$('#oauth-toggle').onclick = async () => {
+  if (!data || data.remote || oauthBusy) return;
+  const enable = !data.oauthEnabled;
+  if (enable && !window.confirm('本人用の既定Claude Code OAuthセッションで、非公開利用枠APIを5分以上の間隔で取得する実験です。認証情報はこのMacでのみ扱い、同期設定がある場合は数値だけを送ります。有効にしますか？')) return;
+  oauthBusy = $('#oauth-toggle').disabled = true;
+  try {
+    const response = await fetch('/api/claude-oauth', {
+      method: 'POST', headers: { 'X-LLMeter': enable ? 'enable' : 'disable' },
+    });
+    if (!response.ok) throw Error();
+    await load();
+  } catch {
+    $('#stamp').textContent = 'OAuth設定を変更できませんでした。';
+  } finally { oauthBusy = $('#oauth-toggle').disabled = false; }
+};
 $('select').onchange = () => data && render();
 function openDialog(profile, provider = 'codex') {
   reconnect = profile !== undefined;

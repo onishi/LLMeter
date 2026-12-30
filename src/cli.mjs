@@ -22,6 +22,7 @@ Commands:
 Options:
   --json             Output the normalized payload as JSON
   --watch <seconds>  Refresh continuously (minimum: 1 second)
+  --claude-source <statusline|oauth>  Opt into personal OAuth usage (5-minute minimum)
   --no-color         Disable ANSI colors
   -h, --help         Show this help
   -v, --version      Show the version`;
@@ -66,7 +67,11 @@ export function parseArgs(args) {
     else if (argument === '--no-color') options.color = false;
     else if (argument === '-h' || argument === '--help') options.help = true;
     else if (argument === '-v' || argument === '--version') options.version = true;
-    else if (argument === '--watch' || argument.startsWith('--watch=')) {
+    else if (argument === '--claude-source' || argument.startsWith('--claude-source=')) {
+      const source = argument === '--claude-source' ? args[++index] : argument.slice('--claude-source='.length);
+      if (!['statusline', 'oauth'].includes(source)) throw new Error('--claude-source requires statusline or oauth.');
+      options.claudeSource = source;
+    } else if (argument === '--watch' || argument.startsWith('--watch=')) {
       const raw = argument === '--watch' ? args[++index] : argument.slice('--watch='.length);
       const seconds = Number(raw);
       if (!Number.isFinite(seconds) || seconds < 1) throw new Error('--watch requires a number of seconds greater than or equal to 1.');
@@ -126,8 +131,6 @@ export async function runCli(args, {
     outputSnapshot(payload, options, stdout);
     if (!options.json) {
       stdout.write('実験機能：非公開APIのため動作は保証されません。\n');
-      const pace = service.weeklyPace;
-      if (pace) stdout.write(`週間枠の推定ペース：経過 ${pace.elapsedPercent}%、予測消費 ${pace.projectedUsedPercent}%、残り1日あたり ${pace.dailyRemainingPercent}%\n`);
       if (service.retryAfterSeconds != null) stdout.write(`再確認まで最低 ${service.retryAfterSeconds} 秒待ってください。\n`);
     }
     return service.status === 'connected' ? 0 : 1;
@@ -145,7 +148,7 @@ export async function runCli(args, {
   }
 
   do {
-    const payload = await collect();
+    const payload = await collect(options.claudeSource ? { claudeSource: options.claudeSource } : undefined);
     outputSnapshot(payload, options, stdout);
     if (!options.watchSeconds) return 0;
     await wait(options.watchSeconds * 1000);

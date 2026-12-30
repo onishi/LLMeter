@@ -5,7 +5,7 @@ node -e 'if(+process.versions.node.split(".")[0]<22)process.exit(1)'
 app=.llmeter/LLMeter.app
 mkdir -p "$app/Contents/"{MacOS,Resources}
 xcrun swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macosx13.0" -O mac/QuotaRows.swift mac/ServerHealth.swift mac/LLMeter.swift -o "$app/Contents/MacOS/LLMeter"
-cp -R web "$app/Contents/Resources/"
+cp -R web src "$app/Contents/Resources/"
 {
   echo '#!/bin/bash'
   printf 'export PATH=%q\n' "$PATH"

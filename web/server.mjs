@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
-import { settings, snapshot, connect, loginStatus, claudeLoginStatus } from './accounts.mjs';
+import { settings, snapshot, connect, loginStatus, claudeLoginStatus, setOAuthEnabled } from './accounts.mjs';
 
 const files = new Map(
   ['index.html', 'style.css', 'app.js'].map((name, i) => [
@@ -41,7 +41,10 @@ async function update() {
       data.sync = 'error';
       const body = JSON.stringify({
         updatedAt: data.updatedAt,
-        services: data.services.map(({ auth, ...service }) => service),
+        services: data.services.map(({ auth, ...service }) => service.source === 'oauth-experiment'
+          ? { id: service.id, name: service.name, observedAt: service.observedAt,
+              source: service.source, cached: service.cached, metrics: service.metrics }
+          : service),
       });
       const result = await fetch(sync.url, {
         method: 'PUT',
@@ -125,6 +128,18 @@ createServer(async (req, res) => {
     } catch {
       return send(400);
     }
+  }
+  if (!remote && req.url === '/api/claude-oauth' && req.method === 'POST' &&
+      req.headers.origin === 'http://' + host &&
+      ['enable', 'disable'].includes(req.headers['x-llmeter'])) {
+    try {
+      // Finish any earlier collection before setting the new configuration.
+      // A new snapshot is published only after the toggle takes effect.
+      if (pending) await pending;
+      const enabled = setOAuthEnabled(req.headers['x-llmeter'] === 'enable');
+      await refresh(true);
+      return send(200, JSON.stringify({ enabled }), 'application/json');
+    } catch { return send(400); }
   }
   if (req.url !== '/api/usage') return send(404);
   if (remote && req.method === 'PUT') {

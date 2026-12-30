@@ -10,6 +10,9 @@ struct Report: Decodable {
         let id, name: String
         let observedAt: String?
         let metrics: [Window]
+        var source: String? = nil
+        var cached: Bool? = nil
+        var auth: String? = nil
         var key: String { id + ":" + name }
     }
     let services: [Account]?

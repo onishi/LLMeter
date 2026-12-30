@@ -13,7 +13,7 @@
   "scripts": {
     "cli": "node bin/llmeter.mjs",
     "start": "node bin/llmeter.mjs",
-    "check": "node --check bin/llmeter.mjs && node --check src/cli.mjs && node --check src/claude-refresh.mjs && node --check src/collect.mjs && node --check src/format.mjs && node --check src/github-auth.mjs && node --check src/service.mjs && node --check src/state.mjs && node --check src/providers/claude.mjs && node --check src/providers/claude-oauth-experiment.mjs && node --check src/providers/codex.mjs && node --check src/providers/github.mjs && node --check scripts/claude-statusline.mjs && node --check scripts/claude-statusline-wrapper.mjs",
+    "check": "node --check bin/llmeter.mjs && node --check src/cli.mjs && node --check src/claude-refresh.mjs && node --check src/collect.mjs && node --check src/format.mjs && node --check src/github-auth.mjs && node --check src/service.mjs && node --check src/state.mjs && node --check src/providers/claude.mjs && node --check src/providers/claude-oauth-experiment.mjs && node --check src/providers/claude-oauth.mjs && node --check src/providers/codex.mjs && node --check src/providers/github.mjs && node --check scripts/claude-statusline.mjs && node --check scripts/claude-statusline-wrapper.mjs",
     "test": "node --test"
   }
 }

@@ -218,15 +218,18 @@ struct Panel: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: gap) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.account.id.capitalized)
+                    Text(row.account.source == "oauth-experiment" ? "Claude · OAuth" : row.account.id.capitalized)
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(tint)
                     Text(row.account.name).font(.system(size: 13, weight: .semibold))
                         .lineLimit(1).help(row.account.name)
                     if let date = displayMode == .pace ? observation : observedDate(row.account.observedAt) {
-                        Text("観測 " + compactTime(date))
+                        Text("観測 " + compactTime(date) + (row.account.cached == true ? " (キャッシュ)" : ""))
                             .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                             .help(date.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    if row.account.source == "oauth-experiment" && row.account.auth == "required" {
+                        Text("認証確認が必要").font(.system(size: 10)).foregroundStyle(.secondary)
                     }
                 }.frame(width: accountWidth, alignment: .leading)
                 quotaCell(row.fiveHour, label: "5時間", observation: observation, tint: tint).frame(width: quotaWidth)

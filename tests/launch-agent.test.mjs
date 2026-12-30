@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
@@ -31,7 +31,7 @@ for (const remote of [false, true]) {
     const port = reservation.address().port;
     await new Promise(resolve => reservation.close(resolve));
     const child = spawn(process.execPath, ['web/server.mjs', ...(remote ? ['--receiver'] : [])], {
-      env: { HOME: dir, LLMETER_PORT: String(port), LLMETER_WRITE_KEY: '0'.repeat(64), LLMETER_FILE: join(dir, 'snapshot.json') },
+      env: { HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'fixture-profile'), LLMETER_PORT: String(port), LLMETER_WRITE_KEY: '0'.repeat(64), LLMETER_FILE: join(dir, 'snapshot.json') },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     t.after(async () => {
@@ -57,6 +57,30 @@ for (const remote of [false, true]) {
       }).on('error', reject);
     });
     assert.equal(wrongHostStatus, 403);
+    const origin = 'http://127.0.0.1:' + port;
+    const toggle = (mode, requestOrigin = origin) => fetch(origin + '/api/claude-oauth', {
+      method: 'POST', headers: { Origin: requestOrigin, 'X-LLMeter': mode },
+    });
+    assert.equal((await toggle('enable','https://untrusted.example')).status,404);
+    if (remote) {
+      assert.equal((await toggle('enable')).status,404);
+    } else {
+      let snapshot = await (await fetch(origin + '/api/usage')).json();
+      assert.equal(snapshot.oauthEnabled,false);
+      assert.equal(snapshot.services.some(s => s.source === 'oauth-experiment'),false);
+      assert.equal((await toggle('enable')).status,200);
+      snapshot = await (await fetch(origin + '/api/usage')).json();
+      assert.equal(snapshot.oauthEnabled,true);
+      const service = snapshot.services.find(s => s.source === 'oauth-experiment');
+      // Fixture profile is refused on all OSes, no real credential is touched.
+      assert.deepEqual(service.metrics, []);
+      assert.equal(service.auth,'required');
+      assert.deepEqual(JSON.parse(readFileSync(join(dir,'.config/llmeter/dashboard/claude-oauth.json'))), {enabled:true});
+      assert.equal((await toggle('disable')).status,200);
+      snapshot=await (await fetch(origin + '/api/usage')).json();
+      assert.equal(snapshot.oauthEnabled,false);
+      assert.equal(snapshot.services.some(s=>s.source==='oauth-experiment'),false);
+    }
   });
 }
 
